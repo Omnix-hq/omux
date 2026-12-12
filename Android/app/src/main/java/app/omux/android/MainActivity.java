@@ -331,12 +331,14 @@ public final class MainActivity extends ComponentActivity {
 
     private void connect() {
         if (client != null || accountConnecting) return;
+        boolean fromAddDevice = panel == Panel.ADD_DEVICE;
         Pairing pairing;
         try {
             pairing = Pairing.parse(pairingLink);
         } catch (IllegalArgumentException error) {
-            connectionError = "Use the pairing invitation shown in Mobile Access on your Mac.";
-            showPairing();
+            connectionError = PairingFeedback.INVALID_LINK;
+            if (fromAddDevice) showAddDevice();
+            else showPairing();
             return;
         }
         connectionError = null;
@@ -372,7 +374,7 @@ public final class MainActivity extends ComponentActivity {
                 attempt.close();
                 runOnUiThread(() -> {
                     if (client == attempt) {
-                        disconnect("Couldn’t connect. Check the network and create a new invitation in Mobile Access.");
+                        disconnect(PairingFeedback.forConnectionFailure(error), fromAddDevice && panel == Panel.DEVICES);
                     }
                 });
             }
@@ -684,6 +686,10 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void disconnect(String error) {
+        disconnect(error, false);
+    }
+
+    private void disconnect(String error, boolean returnToAddDevice) {
         handler.removeCallbacks(refresh);
         if (client != null) client.close();
         client = null;
@@ -695,7 +701,8 @@ public final class MainActivity extends ComponentActivity {
         terminals = Collections.emptyList();
         terminalQuery = "";
         connectionError = error;
-        showPairing();
+        if (returnToAddDevice) showAddDevice();
+        else showPairing();
         scheduleDiscovery(8000);
     }
 
