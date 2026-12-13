@@ -7,10 +7,10 @@ Thanks to everyone who has contributed a merged pull request to Omux.
 | Contributor | Merged PRs |
 | --- | ---: |
 | Thanks, [@BagaaBhai28](https://github.com/BagaaBhai28), for your first contribution! | 1 |
-| Thanks, [@fainir](https://github.com/fainir), for your first contribution! | 1 |
+| Thanks again, [@fainir](https://github.com/fainir)! | 2 |
 | Thanks, [@mir-ashiq](https://github.com/mir-ashiq), for your first contribution! | 1 |
 | Thanks, [@NginxL](https://github.com/NginxL), for your first contribution! | 1 |
-| Thanks again, [@nikhi20-900](https://github.com/nikhi20-900)! | 4 |
+| Thanks again, [@nikhi20-900](https://github.com/nikhi20-900)! | 6 |
 | Thanks, [@suirindo](https://github.com/suirindo), for your first contribution! | 1 |
 
 <!-- CONTRIBUTORS:END -->
