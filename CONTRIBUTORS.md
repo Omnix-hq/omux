@@ -11,7 +11,7 @@ Thanks to everyone who has contributed a merged pull request to Omux.
 | Thanks, [@flaviomartil](https://github.com/flaviomartil), for your first contribution! | 1 |
 | Thanks, [@mir-ashiq](https://github.com/mir-ashiq), for your first contribution! | 1 |
 | Thanks, [@NginxL](https://github.com/NginxL), for your first contribution! | 1 |
-| Thanks again, [@nikhi20-900](https://github.com/nikhi20-900)! | 17 |
+| Thanks again, [@nikhi20-900](https://github.com/nikhi20-900)! | 18 |
 | Thanks, [@suirindo](https://github.com/suirindo), for your first contribution! | 1 |
 
 <!-- CONTRIBUTORS:END -->
