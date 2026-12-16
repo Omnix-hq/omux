@@ -146,7 +146,13 @@ final class EmbeddedNetwork {
             out.write(InetAddress.getByName(pairing.host()).getAddress());
             out.writeShort(pairing.port());
             out.flush();
-            if (socket.getInputStream().read() != 1) throw new IOException("Private route unavailable");
+            if (socket.getInputStream().read() != 1) throw new RouteUnavailable();
+        }
+    }
+
+    static final class RouteUnavailable extends IOException {
+        RouteUnavailable() {
+            super("Private route unavailable");
         }
     }
 }

@@ -16,7 +16,7 @@ final class PairingFeedback {
             return "The Mac didn’t respond. Check Wi-Fi or Tailscale, then try again.";
         }
         if (error instanceof ConnectException || error instanceof NoRouteToHostException
-                || error instanceof UnknownHostException) {
+                || error instanceof UnknownHostException || error instanceof EmbeddedNetwork.RouteUnavailable) {
             return "Couldn’t reach the Mac. Check Wi-Fi or Tailscale and make sure Mobile Access is on.";
         }
         if (error instanceof DeviceRejected) {
