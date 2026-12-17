@@ -31,6 +31,8 @@ From the `Android` directory, run the same JVM unit tests as the Android CI job.
 
 On Windows, run `gradlew.bat :app:testDebugUnitTest`.
 
+With an Android emulator running, use `./gradlew :app:connectedDebugAndroidTest` to run the pairing UI fixture. It uses a loopback desktop-protocol host and checks that a direct invitation opens **Terminals**. It also checks that **Add Device** accepts a link for a second address after the first address refuses the connection.
+
 ## Run on an Android emulator
 
 You do not need a phone to try the app. Create a virtual device in Android Studio, install the debug APK on it, and open Omux without pairing anything.
