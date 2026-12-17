@@ -16,6 +16,7 @@ android {
         applicationId 'app.omux.android'
         minSdk 26
         targetSdk 36
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         versionCode providers.gradleProperty('omuxVersionCode').orElse('1').get().toInteger()
         versionName providers.gradleProperty('omuxVersionName').orElse('0.1.0').get()
     }
@@ -56,4 +57,6 @@ dependencies {
     implementation 'org.bouncycastle:bctls-jdk18on:1.87'
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'androidx.test:core:1.7.0'
+    androidTestImplementation 'androidx.test:runner:1.7.0'
 }

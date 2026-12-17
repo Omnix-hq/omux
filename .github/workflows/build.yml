@@ -117,3 +117,16 @@ jobs:
           echo "Maven Central rate limited dependency downloads. Retrying once in 60 seconds."
           sleep 60
           ./gradlew :app:assembleDebug :app:testDebugUnitTest
+      - name: Enable Android emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify Android pairing opens the terminal list
+        uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: cd Android && ./gradlew :app:connectedDebugAndroidTest

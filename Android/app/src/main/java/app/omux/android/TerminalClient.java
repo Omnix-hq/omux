@@ -90,8 +90,13 @@ final class TerminalClient implements Closeable {
             Signature signature = Signature.getInstance("SHA256withECDSA");
             signature.initSign(identity.getPrivateKey());
             signature.update(proof);
-            JSONObject authentication = request("authenticate", null, Base64.getEncoder().encodeToString(signature.sign()));
-            if (!authentication.getBoolean("accepted")) throw new IOException("The Mac rejected this device.");
+            JSONObject authentication;
+            try {
+                authentication = request("authenticate", null, Base64.getEncoder().encodeToString(signature.sign()));
+            } catch (Rejected error) {
+                throw new PairingFeedback.DeviceRejected(error);
+            }
+            if (!authentication.getBoolean("accepted")) throw new PairingFeedback.DeviceRejected(null);
             viewOnly = authentication.optBoolean("viewOnly", true);
             return credential;
         } catch (GeneralSecurityException error) {
