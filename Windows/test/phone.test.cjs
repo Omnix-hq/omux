@@ -363,6 +363,7 @@ test('a receipt stays on disk until the user explicitly approves the trash dialo
 });
 
 test('paired phone opens only the current Codex question during trusted access', {timeout:15000}, async t => {
+  t.mock.method(os, 'networkInterfaces', () => ({}));
   const dir=fixture(t), writes=[];
   fs.writeFileSync(path.join(dir,'account.bin'), JSON.stringify({user:'fixture',access:'fixture',expires:Date.now()+3600000}));
   const {phoneHost}=require('../src/phone-host.cjs');
@@ -397,21 +398,14 @@ test('paired phone opens only the current Codex question during trusted access',
   await desktop.observeOutput('pane','\x1b]0;[!] Action Required | Codex\x07');
   const attentionID=(await send(device,'list')).sessions[0].attentionID;
   assert.ok(attentionID);
-  const input=async (text,trustedSession)=>{
-    device.write(JSON.stringify({id:'2',operation:'input',sessionID:'pane',attentionID,trustedSession,
-      bytes:Buffer.from(text).toString('base64')})+'\n');
-    return JSON.parse((await once(device,'data'))[0]);
-  };
+  const input=(text,trustedSession)=>send(device,'input',Buffer.from(text),{sessionID:'pane',attentionID,trustedSession});
   const open='\x1b[1;2D';
   assert.match((await input(open)).error,/approval denied/);
   await desktop.action('trust',15);
   const grant=(await send(device,'list')).trustedSession;
   for(const key of [open,'\x1b[B','\r']) assert.ok((await input(key,grant)).accepted);
   assert.ok((await input('Green',grant.toUpperCase())).accepted);
-  const upload=async operation=>{
-    device.write(JSON.stringify({id:'3',operation,sessionID:'pane',attachmentName:'a.txt',uploadFolder:''})+'\n');
-    return JSON.parse((await once(device,'data'))[0]);
-  };
+  const upload=operation=>send(device,operation,undefined,{sessionID:'pane',attachmentName:'a.txt',uploadFolder:''});
   const staged=()=>fs.readdirSync(dir).filter(name=>name.startsWith('.omux-'));
   assert.equal((await upload('attachmentStart')).error,undefined);
   assert.equal(staged().length,1);
