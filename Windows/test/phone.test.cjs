@@ -2,19 +2,43 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const tls = require('node:tls');
-const {once} = require('node:events');
+const {fork} = require('node:child_process');
+const {EventEmitter, once} = require('node:events');
+const {createInterface} = require('node:readline');
+const {setImmediate:nextTurn, setTimeout:delay} = require('node:timers/promises');
 const {start, cipher, identity, exporter} = require('../src/phone-transport.cjs');
 const host = '127.0.0.1';
 async function connect(port, key) {
   const s = tls.connect({host, port, ciphers: cipher, maxVersion:'TLSv1.2', minVersion:'TLSv1.2',
     pskCallback: () => ({identity, psk: key}), checkServerIdentity: () => undefined});
   s.on('error', () => {});
-  await once(s,'secureConnect');
-  return s;
+  try {
+    await once(s,'secureConnect',{signal:AbortSignal.timeout(5000)});
+    return s;
+  } catch(error) {
+    s.destroy();
+    throw error;
+  }
 }
-async function send(socket, operation, bytes) {
-  socket.write(JSON.stringify({id:'1', operation, bytes:bytes?.toString('base64')}) + '\n');
-  return JSON.parse((await once(socket, 'data'))[0]);
+async function send(socket, operation, bytes, fields = {}) {
+  const id = crypto.randomUUID();
+  const lines = createInterface({input:socket, crlfDelay:Infinity});
+  const finished = new AbortController();
+  const signal = AbortSignal.any([finished.signal, AbortSignal.timeout(5000)]);
+  try {
+    socket.write(JSON.stringify({...fields, id, operation, bytes:bytes?.toString('base64')}) + '\n');
+    const reply = Promise.race([
+      once(lines,'line',{signal}),
+      once(socket,'close',{signal}).then(() => { throw Error('Phone connection closed'); })
+    ]);
+    const [line] = await reply;
+    const response = JSON.parse(line);
+    assert.equal(response.id,id);
+    return response;
+  } finally {
+    finished.abort();
+    lines.close();
+  }
 }
 test('pair, verify proof, restrict view-only, revoke', {timeout:8000}, async t => {
   let pin;
@@ -43,6 +67,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const {account} = require('../src/account.cjs');
+const {phoneHost} = require('../src/phone-host.cjs');
+const {terminalSessions} = require('../src/terminal.cjs');
 const {uploads, quote} = require('../src/phone-files.cjs');
 
 function fixture(t) {
@@ -50,6 +76,177 @@ function fixture(t) {
   t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
   return dir;
 }
+
+const nativeDesktop = {skip:!['win32','linux'].includes(process.platform), timeout:20000};
+const windows = process.platform === 'win32';
+const connectionClosed = error => error.message === 'Phone connection closed' || error.code === 'ECONNRESET';
+
+async function waitFor(description, condition) {
+  const deadline = performance.now() + 5000;
+  do {
+    const value = await condition();
+    if (value) return value;
+    await delay(25);
+  } while (performance.now() < deadline);
+  assert.fail('Timed out waiting for ' + description);
+}
+
+function echoMarker(label) {
+  // Split the marker in the command so its PTY input echo cannot match the output.
+  return windows ? `echo OMUX-PHONE-^${label}\r` : `echo OMUX-PHONE-''${label}\r`;
+}
+
+async function livePhoneFixture(t) {
+  // Use the loopback test route independently of the runner's network interfaces.
+  t.mock.method(os, 'networkInterfaces', () => ({}));
+  const {Terminal} = require('@xterm/xterm');
+  const desktop = new Terminal({allowProposedApi:true, cols:100, rows:28});
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'omux-phone-shell-')));
+  const pane = {id:crypto.randomUUID(), workspaceID:crypto.randomUUID(), title:'Fixture shell',
+    workspaceName:'Fixture project', profile:windows ? 'cmd' : 'bash', isRunning:true};
+  const writes = [], approvals = [], sockets = new Set();
+  const terminals = terminalSessions({isDestroyed:()=>false, send(event, id, data) {
+    if (event === 'terminal:output' && id === pane.id) desktop.write(data);
+  }});
+  const write = terminals.write;
+  terminals.write = (id, input) => { writes.push([id, input]); write(id, input); };
+  let workerExit, pairingCode;
+  const window = {isDestroyed:()=>false, isVisible:()=>true, isMinimized:()=>false, isFocused:()=>true,
+    flashFrame() { approvals.at(-1)?.settled.resolve(); }};
+  const dialog = {showMessageBox(_window, options) {
+    if (!options.signal) {
+      pairingCode = /\d{6}/.exec(options.message)?.[0];
+      return Promise.resolve({response:1});
+    }
+    const choice = Promise.withResolvers(), settled = Promise.withResolvers();
+    const aborted = once(options.signal, 'abort');
+    approvals.push({options, choice, settled, aborted});
+    return choice.promise;
+  }};
+  const server = phoneHost({window, dialog, userData:dir, terminals, folder:()=>dir},
+    {app:{}, powerMonitor:new EventEmitter()}, {
+      auth:{authorized:()=>true, state:()=>({}), stop() {}}, node:process.execPath, loopback:true,
+      fork(...args) {
+        const worker = fork(...args);
+        workerExit = once(worker,'exit');
+        return worker;
+      }
+    });
+  t.after(async () => {
+    server.stop();
+    for (const approval of approvals) approval.choice.resolve({response:0});
+    for (const socket of sockets) socket.destroy();
+    await Promise.all([terminals.closeAll(), workerExit]);
+    desktop.dispose();
+    fs.rmSync(dir,{recursive:true,force:true});
+  });
+
+  function screen() {
+    const buffer = desktop.buffer.active;
+    return Array.from({length:desktop.rows},(_, row) =>
+      buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '');
+  }
+  async function dial(port, key) {
+    const socket = await connect(port,key);
+    sockets.add(socket);
+    socket.once('close',() => sockets.delete(socket));
+    return socket;
+  }
+
+  await terminals.start({...pane, cols:desktop.cols, rows:desktop.rows}, dir);
+  write(pane.id, echoMarker('READY'));
+  await waitFor('the disposable shell to report ready',() => screen().includes('OMUX-PHONE-READY'));
+  await server.action('start',{address:host,mode:'control'});
+  const link = await waitFor('the loopback pairing link',async () => (await server.action('state')).link);
+  const invitation = new URL(link);
+  const invite = await dial(Number(invitation.searchParams.get('port')),Buffer.from(invitation.hash.slice(1),'base64url'));
+  const {publicKey, privateKey} = crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const expected = exporter(invite,'pairing-confirmation',4).readUInt32BE() % 1000000;
+  const route = await send(invite,'redeem',publicKey.export({type:'spki',format:'der'}).subarray(-65));
+  assert.equal(pairingCode,String(expected).padStart(6,'0'));
+
+  async function dialDevice() { return dial(route.pairingPort,Buffer.from(route.pairingKey,'base64')); }
+  async function reconnect() {
+    const socket = await dialDevice();
+    const proof = crypto.sign('sha256',exporter(socket,'device-proof',32),privateKey);
+    const reply = await send(socket,'authenticate',proof);
+    assert.equal(reply.accepted,true);
+    assert.equal(reply.viewOnly,false);
+    return socket;
+  }
+  const device = await reconnect();
+  await waitFor('desktop to mark the phone paired',async () => (await server.action('state')).paired);
+  const publish = () => server.action('frames',[{...pane,lines:screen(),scrollback:[]}]);
+  await publish();
+  const input = (socket, command) => send(socket,'input',Buffer.from(command),{sessionID:pane.id});
+  const approval = (index = 0) => waitFor('desktop approval dialog',() => approvals[index]);
+  return {device, dialDevice, reconnect, server, terminals, pane, screen, publish, input, approval,
+    approvals, writes, workerExit};
+}
+
+test('a paired phone lists a live shell and receives output from approved input', nativeDesktop, async t => {
+  const f = await livePhoneFixture(t);
+  const listed = await send(f.device,'list');
+  assert.deepEqual(listed.sessions.map(({id,title,workspaceName}) => ({id,title,workspaceName})),[
+    {id:f.pane.id,title:f.pane.title,workspaceName:f.pane.workspaceName}
+  ]);
+  const readScreen = () => send(f.device,'screen',undefined,{sessionID:f.pane.id});
+  assert.ok((await readScreen()).screen.lines.includes('OMUX-PHONE-READY'));
+
+  const command = echoMarker('APPROVED');
+  const receipt = f.input(f.device,command);
+  receipt.catch(() => {});
+  const approval = await f.approval();
+  assert.ok(approval.options.detail.includes(JSON.stringify(command)));
+  assert.deepEqual(f.writes,[]);
+  approval.choice.resolve({response:1});
+  assert.equal((await receipt).accepted,true);
+  assert.deepEqual(f.writes,[[f.pane.id,command]]);
+  await waitFor('the approved command output in the desktop shell',() => f.screen().includes('OMUX-PHONE-APPROVED'));
+  await f.publish();
+  assert.ok((await readScreen()).screen.lines.includes('OMUX-PHONE-APPROVED'));
+});
+
+test('disconnect cancels pending phone input and reconnect does not replay it', nativeDesktop, async t => {
+  const f = await livePhoneFixture(t);
+  const rejected = assert.rejects(f.input(f.device,echoMarker('DISCONNECTED')),connectionClosed);
+  const approval = await f.approval();
+  f.device.destroy();
+  await approval.aborted;
+  approval.choice.resolve({response:1});
+  await Promise.all([approval.settled.promise,rejected]);
+  await nextTurn();
+
+  const device = await f.reconnect();
+  assert.deepEqual((await send(device,'list')).sessions.map(item => item.id),[f.pane.id]);
+  assert.deepEqual(f.writes,[]);
+  assert.ok(!f.screen().includes('OMUX-PHONE-DISCONNECTED'));
+});
+
+test('closing the selected terminal removes it and rejects further phone input', nativeDesktop, async t => {
+  const f = await livePhoneFixture(t);
+  f.terminals.close(f.pane.id);
+  assert.deepEqual((await send(f.device,'list')).sessions,[]);
+  assert.equal((await f.input(f.device,echoMarker('CLOSED'))).error,'Terminal unavailable');
+  assert.deepEqual(f.approvals,[]);
+  assert.deepEqual(f.writes,[]);
+});
+
+test('revoking Mobile Access closes the phone connection and cancels pending input', nativeDesktop, async t => {
+  const f = await livePhoneFixture(t);
+  const rejected = assert.rejects(f.input(f.device,echoMarker('REVOKED')),connectionClosed);
+  const approval = await f.approval();
+  await f.server.action('stop');
+  await approval.aborted;
+  approval.choice.resolve({response:1});
+  await Promise.all([approval.settled.promise,rejected,f.workerExit]);
+  await assert.rejects(f.dialDevice(),{code:'ECONNREFUSED'});
+  const state = await f.server.action('state');
+  assert.equal(state.active,false);
+  assert.equal(state.paired,false);
+  assert.equal(f.terminals.running(f.pane.id),true);
+  assert.deepEqual(f.writes,[]);
+});
 
 test('only a matching browser callback signs in, quit retains the session and logout removes it', async t => {
   const dir = fixture(t);
