@@ -9,15 +9,36 @@ the project and layout. In installed Windows and Linux builds, choose **Quit and
 If you installed an earlier preview, quit Omux and uninstall it in Windows
 Settings before installing the new build. Uninstall preserves workspace data.
 
-1. Open [Omux releases](https://github.com/Omnix-hq/omux/releases) and download the Windows x64 setup executable and `SHA256SUMS.txt` from the same release. For a development build, sign in to GitHub, open a passing [Build and test run](https://github.com/Omnix-hq/omux/actions/workflows/build.yml?query=branch%3Amain), and extract its **omux-windows-x64-preview-…** artifact.
-2. Verify the installer with `Get-FileHash .\omux-windows-x64-*-setup.exe -Algorithm SHA256` and compare the result with the matching line in `SHA256SUMS.txt`.
-3. Run the versioned setup executable and open **Omux** from the Start menu.
+1. Under **Assets**, download `omux-windows-x64-<version>-setup.exe` and `SHA256SUMS.txt` from the same [Omux release](https://github.com/Omnix-hq/omux/releases).
+2. Open PowerShell in the download folder. Set `$installer` to the exact filename you downloaded, then compare its SHA-256 hash with the line for that filename in `SHA256SUMS.txt`. The hashes should match regardless of letter case.
 
-The preview installer is unsigned. It installs for the current user and includes
-Electron and the Windows terminal runtime. Node.js and administrator access are
-only relevant to development tooling and are unnecessary for the installed app.
-Use **Settings → Apps → Installed apps → Omux Windows Preview → Uninstall** to
-remove it. Workspace metadata stays under `%APPDATA%\Omux`.
+   ```powershell
+   $installer = 'omux-windows-x64-0.2.0-setup.exe'
+   (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+   (Select-String -LiteralPath '.\SHA256SUMS.txt' -Pattern "  $installer" -SimpleMatch).Line
+   ```
+
+3. Once the hashes match, run the setup executable and open **Omux** from the Start menu.
+
+The preview installer is unsigned. A standard Windows user can install it for their own account. It includes Electron and the Windows terminal runtime.
+
+For a development build, sign in to GitHub, open a passing **Build and test** run, and download the `omux-windows-x64-preview-<run>-<attempt>` artifact. Extract the ZIP and verify its setup executable against the included `SHA256SUMS.txt` before running it. [Build and test runs on main](https://github.com/Omnix-hq/omux/actions/workflows/build.yml?query=branch%3Amain)
+
+## Start a workspace
+
+1. Choose **Open Folder…** and select a project. The first pane opens PowerShell in that folder. Run `Get-Location` to check the path. Opening a different folder replaces the current workspace and asks before closing running shells. Use **Add folder…** to keep both projects open.
+2. In **Shell for new terminals**, choose **Command Prompt**, then click **Split right** to open it beside PowerShell. Run `cd` in Command Prompt to confirm it opens in the same project. Use **New terminal tab** to open a separate tab or **Split down** to stack the panes.
+3. Drag the divider to resize the panes. Close the Omux window, choose **End sessions and quit**, then open **Omux** again from Start. The project, pane arrangement and shell profiles should match, with fresh shells in both panes. To keep the original shells running, use [Quit and keep sessions](#resume-running-terminals).
+
+PowerShell uses PowerShell 7 when installed and falls back to Windows PowerShell. The shell picker also lists installed WSL distributions when available. The selection applies to new terminals.
+
+Click a pane to focus it. You can also focus the divider and use the arrow keys to resize it. Use `Ctrl+C` to interrupt an active command and `Ctrl+V` to paste. An exited pane keeps its output visible. Use **Restart Shell** to open a fresh shell. If a saved project folder is missing, use **Open Folder…** to recover.
+
+Select a workspace and use **Rename**, **Move up** or **Move down** in the sidebar. Names and order persist locally. Rows show the project path, available Git details and activity. A running pane shows **Idle** after 15 seconds without activity. A quiet process can still be working. New tabs use the repository or folder name with a number for duplicates. Closing a live shell asks for confirmation even when it appears idle. Select text and press Ctrl+C to copy. Hold Shift while selecting if an agent captures the mouse.
+
+## Uninstall
+
+Quit Omux, then choose **Settings → Apps → Installed apps → Omux Windows Preview → Uninstall**. Workspace metadata stays under `%APPDATA%\Omux`.
 
 [Get the Android app on GitHub](https://github.com/bibek200620/Omnix-App/releases/latest)
 
@@ -48,22 +69,6 @@ Run the process-level test on Windows or Linux with `node --test test/persistenc
 Open **Commands** or press **Ctrl+Shift+P** for project actions from [omux.json](../README.md#agent-tools-in-local-preview-builds), Claude Code Teams in one terminal, Ghostty appearance settings and staged or unstaged Git review. Click a changed line to add feedback. Copy your prompt before closing the review because notes are temporary. A terminal bell marks its workspace in the sidebar. Select the workspace, click its terminal or type to mark it read. The toolbar bell keeps the last 100 alerts for the current window.
 
 In Web Preview, open a local page and click **Pick** to inspect an element. Review the captured snippet before copying it. Page text may contain private information.
-
-## Start a workspace
-
-1. Use **Open Folder…** to select the starting directory. Opening a different
-  folder closes the existing shells after confirmation.
-2. Use the shell picker to choose **PowerShell**, **Command Prompt**, or one
-   of the installed **WSL** distributions. PowerShell uses PowerShell 7 when
-   installed and falls back to Windows PowerShell.
-3. Click **New Tab** for another terminal or **Split Right** or **Split Down**
-   to keep two terminals visible. The picker applies to the new terminal.
-4. Click a pane to focus it. Drag the divider or focus it and use the arrow keys
-  to resize. Use `Ctrl+C` to interrupt the active command and `Ctrl+V` to paste.
-5. An exited pane keeps its output visible. Use **Restart Shell** to open a fresh
-  shell. If a saved project folder is missing, use **Open Folder…** to recover.
-
-Select a workspace and use **Rename**, **Move up** or **Move down** in the sidebar. Names and order persist locally. Rows show the project path, available Git details and activity. A running pane shows **Idle** after 15 seconds without activity. A quiet process can still be working. New tabs use the repository or folder name with a number for duplicates. Use **Add folder** for another project. Closing a live shell asks for confirmation even when it appears idle. Select text and press Ctrl+C to copy. Hold Shift while selecting if an agent captures the mouse.
 
 ## Connect Android to Windows
 

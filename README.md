@@ -44,7 +44,7 @@ See the [macOS editor and Files panel](docs/user-guide.md#desktop-controls) in t
 
 | Platform | Download or build | Requirements |
 | --- | --- | --- |
-| Windows preview | [Install Omux and open your first workspace](Windows/README.md) | Windows 11 x64. PowerShell, Command Prompt, WSL, and a collapsible Windows sidebar with branch, activity and folder details. |
+| Windows preview | [Install Omux and open your first workspace](Windows/README.md#download-and-install) | Windows 11 x64 |
 | Linux preview | [Install the Linux desktop app](Windows/README.md#linux-x64) | x86-64, glibc, GTK 3, desktop keyring recommended |
 | macOS | [Download the preview ZIP](https://github.com/Omnix-hq/omux/releases) or build below | macOS 14+. The preview ZIP is Apple Silicon. |
 | Android | [Get the Android app on GitHub][omnix-mobile-latest] ![Latest Omnix Android version][omnix-mobile-version] | Android 8.0+ on ARM64 |
