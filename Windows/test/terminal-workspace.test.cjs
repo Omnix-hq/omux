@@ -7,7 +7,8 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
 const { test } = require('node:test');
-const { setImmediate: nextTurn } = require('node:timers/promises');
+const { setImmediate: nextTurn, setTimeout: delay } = require('node:timers/promises');
+const { stripVTControlCharacters } = require('node:util');
 const { APP_URL } = require('../src/assets.cjs');
 const { attachWorkspace } = require('../src/desktop-workspace.cjs');
 const { resolveShell, terminalSessions } = require('../src/terminal.cjs');
@@ -218,6 +219,53 @@ test('WSL handles missing installations and falls back to Linux home if the proj
   assert.deepEqual(fallback.args, home.args);
   assert.match(fallback.notice, /Linux home folder/);
 });
+
+test('Windows shells run commands while WSL discovery is pending and after it fails',
+  { skip: process.platform !== 'win32', timeout: 45_000 }, async t => {
+    const folder = temporary(t);
+    const probe = Promise.withResolvers();
+    const output = new Map();
+    const sessions = terminalSessions({
+      isDestroyed: () => false,
+      send(event, id, data) {
+        if (event === 'terminal:output') output.set(id, (output.get(id) ?? '') + data);
+      }
+    }, { wsl: createWSLProfiles({ run: () => probe.promise }) });
+
+    async function runShell(profile, phase) {
+      const id = randomUUID();
+      const filename = `${profile}-${phase}.txt`;
+      const marker = path.join(folder, filename);
+      await sessions.start({ id, profile, cols: 100, rows: 28 }, folder);
+      const promptReady = () => stripVTControlCharacters(output.get(id) ?? '').trimEnd().endsWith('>');
+      for (let i = 0; i < 200 && !promptReady(); i++) await delay(50);
+      assert.ok(promptReady(), `${profile} prompt did not appear during ${phase}. ${output.get(id) ?? ''}`);
+
+      const command = profile === 'cmd' ? `echo ready>${filename}` : `Set-Content -LiteralPath '${filename}' -Value ready`;
+      sessions.write(id, `${command}\r`);
+      for (let i = 0; i < 200; i++) {
+        if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').trim() === 'ready') return;
+        await delay(50);
+      }
+      assert.fail(`${profile} did not write its marker during ${phase}. ${output.get(id) ?? ''}`);
+    }
+
+    let discoverySettled = false;
+    const discovery = sessions.wslProfiles().then(profiles => {
+      discoverySettled = true;
+      return profiles;
+    });
+    try {
+      await Promise.all([runShell('powershell', 'pending'), runShell('cmd', 'pending')]);
+      assert.equal(discoverySettled, false);
+      probe.reject(new Error('WSL list failed'));
+      assert.deepEqual(await discovery, []);
+      await Promise.all([runShell('powershell', 'failed'), runShell('cmd', 'failed')]);
+    } finally {
+      probe.resolve({ stdout: Buffer.alloc(0) });
+      await sessions.closeAll();
+    }
+  });
 
 test('a pending WSL launch leaves local shells available and cannot spawn after closing its pane', async t => {
   const { promise, resolve } = Promise.withResolvers();
