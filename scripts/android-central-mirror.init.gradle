@@ -1,0 +1,12 @@
+// Used only by the Android CI retry. Leave Google Maven and the plugin portal alone.
+settingsEvaluated { settings ->
+    def central = 'https://repo.maven.apache.org/maven2'
+    def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+    [settings.pluginManagement.repositories, settings.dependencyResolutionManagement.repositories].each { repos ->
+        repos.withType(MavenArtifactRepository).configureEach { repo ->
+            if (repo.url.toString().replaceFirst('/$', '') == central) {
+                repo.url = mirror
+            }
+        }
+    }
+}

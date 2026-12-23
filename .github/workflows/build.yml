@@ -115,6 +115,6 @@ jobs:
           if ! grep -Eq 'https://repo[.]maven[.]apache[.]org/.*Received status code 429 from server' "$log"; then
             exit 1
           fi
-          echo "Maven Central rate limited dependency downloads. Retrying once in 60 seconds."
+          echo "Maven Central rate limited downloads. Retrying once via Google's mirror in 60 seconds."
           sleep 60
-          ./gradlew :app:assembleDebug :app:testDebugUnitTest
+          ./gradlew --init-script ../scripts/android-central-mirror.init.gradle :app:assembleDebug :app:testDebugUnitTest
