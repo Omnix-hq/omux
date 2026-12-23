@@ -74,3 +74,33 @@ test('work requests stay scoped, never follow redirects and never expose credent
   assert.ok(!JSON.stringify(data).includes('fixture-secret'));
   await assert.rejects(client.work({kind:'Tasks',id:'../other'}));
 });
+
+test('Omux account links match the project UUID and synced issue workspace',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'omux-links-'));
+  const safe={isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()};
+  const projectID=require('node:crypto').randomUUID();
+  const issue=require('node:crypto').randomUUID();
+  const client=account(dir,safe,{}, {url:'https://example.test'},async(url,options)=>{
+    if(url.endsWith('/verify'))return Response.json({access_token:'token',refresh_token:'refresh',expires_in:600,user:{id}});
+    assert.equal(options.redirect,'error');
+    if(url.endsWith('/omux/links'))return Response.json([{project_id:projectID,workspace_id:id,active:true,task_ids:[],issue_ids:[issue],private:'omit'}]);
+    if(url.endsWith('/omux/links/'+projectID)){
+      assert.equal(options.method,'POST');
+      assert.deepEqual(JSON.parse(options.body),{workspace_id:id,previous_id:id,kind:'GitHub',item_id:issue,assigned:true});
+      return Response.json({project_id:projectID,workspace_id:id});
+    }
+    assert.equal(url,'https://api.omni-x.co.in/integrations/github/issues?workspace_id='+id);
+    const row={id:issue,workspace_id:id,repository_full_name:'a/b',issue_number:2,title:'Example'};
+    return Response.json([row,{...row,workspace_id:projectID},{...row,repository_full_name:'a/b/other'}]);
+  });
+  t.after(()=>{client.stop();fs.rmSync(dir,{recursive:true,force:true});});
+  await client.email('test@example.test','123456');
+  assert.deepEqual(await client.work({kind:'Links'}),[{project:projectID,space:id,active:true,Tasks:[],GitHub:[issue]}]);
+  const rows=await client.work({kind:'GitHub',id});
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].url,'https://github.com/a/b/issues/2');
+  const change={kind:'Link',projectID,id,previous:id,item:issue,source:'GitHub',assigned:true};
+  assert.equal(await client.work(change),true);
+  await assert.rejects(client.work({...change,projectID:'../invalid'}));
+  await assert.rejects(client.work({...change,previous:issue}));
+});

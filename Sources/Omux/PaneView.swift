@@ -1,4 +1,5 @@
 import AppKit
+import OmuxSessions
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -74,6 +75,9 @@ struct PaneView: View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
                 tabList
+                if case .terminal(let session) = pane.active.content, session.hasCommandRequest || session.hasSelection {
+                    ExplainCommandButton(session: session).id(session.id)
+                }
                 Rectangle().fill(Palette.line).frame(width: 1, height: 19)
                 if contentSize.width > 0 && contentSize.width < 460 {
                     Menu("Pane") {
@@ -272,6 +276,60 @@ struct PaneView: View {
     }
 }
 
+private struct ExplainCommandButton: View {
+    let session: TerminalSession
+    @ViewState private var showing = false
+    @ViewState private var expanded = false
+    @ViewState private var prompt: CommandPermissionReview.Prompt?
+    @ViewState private var selection: String?
+
+    var body: some View {
+        Button {
+            expanded = false
+            prompt = session.commandPrompt()
+            selection = prompt == nil ? session.view.selectedCommand : nil
+            showing = true
+        } label: {
+            Label("Explain", systemImage: "text.magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+        }
+        .fixedSize()
+        .help("Explain the pending command or selected terminal text")
+        .popover(isPresented: $showing) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(selection == nil ? "Command review" : "Selected text").font(.headline)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let command = prompt?.command ?? selection, !command.isEmpty, command.utf8.count <= 65_536 {
+                            Text(prompt?.review.summary ?? CommandPermissionReview.explain(command)).textSelection(.enabled)
+                            DisclosureGroup("Show command", isExpanded: $expanded) {
+                                Text(command).font(.system(.body, design: .monospaced))
+                                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            Text(selection == nil ? "Based on visible terminal text. Check the original prompt before deciding."
+                                 : "Only the selected text is explained. Check the entire prompt before deciding.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("The complete request isn’t visible. Return to the latest output or select command text up to 64 KB.")
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button("Return to prompt") { showing = false; session.view.window?.makeFirstResponder(session.view) }
+            }
+            .padding(16).frame(width: 410, height: 315)
+            .task {
+                guard selection == nil else { return }
+                while !Task.isCancelled {
+                    let next = session.commandPrompt()
+                    if next != prompt { expanded = false; prompt = next }
+                    do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                }
+            }
+        }
+    }
+}
+
 /// The workspace retains the actual terminal and browser views while their tabs are hidden.
 struct NativeSurface: NSViewRepresentable {
     let view: NSView
@@ -300,8 +358,15 @@ struct NativeSurface: NSViewRepresentable {
     final class Host: NSView {
         weak var content: NSView?
         private var focusRequest: Int?
+        private var pendingResize: Task<Void, Never>?
+        private var targetSize: NSSize?
+        private var placed = false
 
         func install(_ view: NSView) {
+            pendingResize?.cancel()
+            targetSize = nil
+            placed = false
+            clipsToBounds = true
             if let content, content.superview === self { content.removeFromSuperview() }
             view.removeFromSuperview()
             content = view
@@ -334,8 +399,28 @@ struct NativeSurface: NSViewRepresentable {
 
         override func layout() {
             super.layout()
-            if bounds.width >= 24, bounds.height >= 24, content?.superview === self {
-                content?.frame = bounds
+            guard let content, content.superview === self else { return }
+            guard content is ShellView else {
+                if bounds.width >= 24, bounds.height >= 24 { content.frame = bounds }
+                return
+            }
+            // A split drag can generate dozens of transient geometries before the
+            // PTY has redrawn even once. Keep the old grid clipped until it settles.
+            guard bounds.size != targetSize else { return }
+            pendingResize?.cancel()
+            targetSize = bounds.size
+            guard bounds.width >= 100, bounds.height >= 54 else { return }
+            guard placed else {
+                placed = true
+                content.frame = bounds
+                return
+            }
+            guard content.frame.size != bounds.size else { return }
+            pendingResize = Task { @MainActor [weak self, weak content] in
+                do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
+                guard let self, let content, content.superview === self,
+                      self.content === content, self.bounds.size == self.targetSize else { return }
+                content.frame = self.bounds
             }
         }
     }

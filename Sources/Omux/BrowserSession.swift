@@ -82,11 +82,11 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate {
             return url
         }
         if !text.contains(where: \.isWhitespace), !text.contains("://"),
-           let candidate = URL(string: "https://" + text), let host = candidate.host {
+           let candidate = URL(string: "https://" + text), let host = candidate.host?.lowercased() {
             let labels = host.split(separator: ".")
             let ipv4 = labels.count == 4 && labels.allSatisfy { UInt8($0) != nil }
             let local = host == "localhost" || (ipv4 && labels.first == "127")
-                || host == "[::1]" || host.hasSuffix(".local")
+                || host == "::1" || host == "[::1]" || host.hasSuffix(".local")
             if local || host.contains(".") || candidate.port != nil {
                 var components = URLComponents(url: candidate, resolvingAgainstBaseURL: false)
                 if local || (ipv4 && candidate.port != nil) { components?.scheme = "http" }

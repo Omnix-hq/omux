@@ -3,11 +3,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum TerminalPreferences {
+    static let bellKey = "NotifyOnRawTerminalBell"
     static let fontSizeKey = "TerminalFontSize"
     static let scrollbackKey = "TerminalScrollback"
     static let paletteKey = "TerminalANSIPalette"
     static let fontSize = 13
-    static let scrollback = 500
+    static let scrollback = 5_000
     static let fontSizes = 9...26
     static let scrollbackOptions = [500, 2_000, 5_000, 10_000]
 
@@ -17,6 +18,7 @@ struct TerminalSettingsView: View {
     @AppStorage(TerminalPreferences.fontSizeKey) private var fontSize = TerminalPreferences.fontSize
     @AppStorage(TerminalPreferences.scrollbackKey) private var scrollback = TerminalPreferences.scrollback
     @AppStorage(TerminalPreferences.paletteKey) private var palette = ""
+    @AppStorage(TerminalPreferences.bellKey) private var rawBells = false
     @AppStorage("OmuxMetalRenderer") private var metal = false
     @ViewState private var importing = false
     @ViewState private var importError: String?
@@ -31,6 +33,11 @@ struct TerminalSettingsView: View {
                         Text(count.formatted()).tag(count)
                     }
                 }
+            }
+            Section("Notifications") {
+                Toggle("Also alert on background terminal bells", isOn: $rawBells)
+                Text("Shell completion and other programs can ring the bell without needing input.")
+                    .foregroundStyle(.secondary).font(.caption)
             }
             Section("Appearance Profile") {
                 LabeledContent("Profile", value: TerminalProfile.stored(palette).name ?? (palette.isEmpty ? "System Default" : "Imported Palette"))

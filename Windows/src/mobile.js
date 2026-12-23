@@ -134,7 +134,8 @@
       el('trust-time').disabled = !!state.trustedUntil;
       el('trust-toggle').textContent = state.trustedUntil ? 'End trust now' : 'Start Trusted Session';
       if (state.trustedUntil) {
-        el('phone-status').textContent='Trusted Session until '+new Date(state.trustedUntil).toLocaleTimeString();
+        el('phone-status').textContent='Trusted Session until '+new Date(state.trustedUntil).toLocaleTimeString()+
+          (state.commandTrust?' · Codex decisions enabled':' · Input only');
         el('mobile').textContent='Phone trusted';
       }
       el('configure').hidden = state.active;
@@ -149,6 +150,7 @@
       el('login-state').textContent = issue || (waiting ? 'Verifying your account…' : name || 'Sign in with your Omnix account on this PC.');
       el('login').hidden = !!name && !issue;
       el('logout').hidden = !name;
+      el('link-account').hidden = !name || !!issue || waiting;
       if (!el('history').hidden && panel.open) {
         const key = JSON.stringify(state.files);
         if (key!==lastFiles) {history(state.files);lastFiles=key;}
@@ -166,6 +168,10 @@
       await refresh();
     };
   }
+  el('link-account').onclick = () => {
+    panel.close();
+    window.dispatchEvent(new Event('omux-link-account'));
+  };
   el('dismiss').onclick = () => panel.close();
   function action(id, operation, arg) {
     el(id).onclick = async () => {

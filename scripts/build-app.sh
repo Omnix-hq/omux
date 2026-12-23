@@ -50,6 +50,7 @@ install -m 644 scripts/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 if [[ -d "$bin_dir/SwiftTerm_SwiftTerm.bundle" ]]; then
     cp -R "$bin_dir/SwiftTerm_SwiftTerm.bundle" "$app/Contents/Resources/"
 fi
+install -m 644 Sources/OmuxSessions/Resources/CommandRules.json "$app/Contents/Resources/CommandRules.json"
 install -m 644 Sources/OmuxSessions/Resources/DesignPicker.txt "$app/Contents/Resources/DesignPicker.txt"
 install -m 644 Sources/OmuxSessions/Resources/OmnixAccount.json "$app/Contents/Resources/OmnixAccount.json"
 install -m 644 LICENSE "$app/Contents/Resources/LICENSE"

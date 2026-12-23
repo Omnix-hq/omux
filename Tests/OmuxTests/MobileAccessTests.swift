@@ -598,7 +598,9 @@ private func screenContains(_ text: String, client: RemoteTerminalClient, sessio
 
     host.setCodexApprovals(true, for: try #require(host.devices.first).id)
     let original = try #require(try await client.sessions().first?.commandPermissionReview)
-    #expect(original.summary == "Codex wants to run a Git command on your Mac.")
+    #expect(original.summary == "Shows which files have changed and what is staged for commit.")
+    let screen = try await client.screen(for: terminal.id)
+    #expect(screen.session.commandPermissionReview == original)
     command = "git status --porcelain"
     await #expect(throws: RemoteSessionError.self) {
         try await client.request(.commandPermission, sessionID: terminal.id, attentionID: attention,
@@ -620,16 +622,43 @@ private func screenContains(_ text: String, client: RemoteTerminalClient, sessio
     let nextAttention = UUID()
     terminal.attentionID = nextAttention
     hub.update(terminal)
+    host.accountPermitsAccess = { true }
+    let device = try #require(host.devices.first)
+    host.confirmTrust(try #require(host.prepareTrust(device.id, minutes: 15)))
     let next = try #require(try await client.sessions().first?.commandPermissionReview)
+    let grant = try #require(client.trustedSession)
+    var desktopPrompts = 0
+    host.approveMobileWrite = { _ in desktopPrompts += 1; return false }
+    await #expect(throws: RemoteSessionError.self) {
+        try await client.request(.commandPermission, sessionID: terminal.id, attentionID: nextAttention,
+                                 approvalToken: original.token, approveCommand: true, trustedSession: grant)
+    }
     host.setCodexApprovals(false, for: try #require(host.devices.first).id)
     await #expect(throws: RemoteSessionError.self) {
         try await client.request(.commandPermission, sessionID: terminal.id, attentionID: nextAttention,
-                                 approvalToken: next.token, approveCommand: true)
+                                 approvalToken: next.token, approveCommand: true, trustedSession: grant)
     }
     host.setCodexApprovals(true, for: try #require(host.devices.first).id)
     let approved = try await client.request(.commandPermission, sessionID: terminal.id, attentionID: nextAttention,
-                                            approvalToken: next.token, approveCommand: true)
+                                            approvalToken: next.token, approveCommand: true, trustedSession: grant)
     #expect(approved.accepted == true)
+    await #expect(throws: RemoteSessionError.self) {
+        try await client.request(.commandPermission, sessionID: terminal.id, attentionID: nextAttention,
+                                 approvalToken: next.token, approveCommand: true, trustedSession: grant)
+    }
+    terminal.attentionID = UUID()
+    hub.update(terminal)
+    host.endTrust(device.id)
+    await #expect(throws: RemoteSessionError.self) {
+        try await client.request(.commandPermission, sessionID: terminal.id, attentionID: terminal.attentionID,
+                                 approvalToken: next.token, approveCommand: true, trustedSession: grant)
+    }
+    #expect(desktopPrompts == 0)
+    await #expect(throws: RemoteSessionError.self) {
+        try await client.request(.commandPermission, sessionID: terminal.id, attentionID: terminal.attentionID,
+                                 approvalToken: next.token, approveCommand: true)
+    }
+    #expect(desktopPrompts == 1)
     #expect(inputs == [Data([0x1b]), Data("y".utf8)])
 }
 
@@ -765,4 +794,37 @@ func pair(_ client: RemoteTerminalClient, to invitation: SessionPairing, on host
         #expect(!grant.active(now: end, wall: wall.addingTimeInterval(-60)))
         #expect(!grant.active(now: now, wall: wall.addingTimeInterval(Double(minutes * 60))))
     }
+}
+
+@MainActor
+@Test func automaticPrivateNetworkRespectsInstalledAndApprovedRoutes() {
+    func connect(_ interfaces: [String], _ approved: String? = nil, installed: Bool = false, automatic: Bool = true) -> Bool {
+        EmbeddedNetwork.shouldConnect(automatic: automatic, installed: installed, address: approved, interfaces: interfaces)
+    }
+    #expect(connect(["192.168.0.1"]))
+    #expect(!connect(["192.168.0.1", "100.64.0.3"]))
+    #expect(!connect([], "192.168.0.1"))
+    #expect(!connect([], installed: true))
+    #expect(!connect([], automatic: false))
+}
+
+@Test func commandGuideKeepsWrappedArgumentsOutOfTheSummary() throws {
+    let lines = ["Would you like to run the following command?", "  $ rtk git status --short &&",
+                 "    sudo rm -r private-folder", "", "› 1. Yes, proceed (y)",
+                 "2. No, continue without running it (n)", "Press enter to confirm or esc to cancel"]
+    let prompt = try #require(CommandPermissionReview.current(in: lines))
+    #expect(prompt.command == "rtk git status --short &&\n    sudo rm -r private-folder")
+    #expect(prompt.review.summary.contains("staged"))
+    #expect(prompt.review.summary.contains("administrator"))
+    #expect(prompt.review.summary.contains("Deletes"))
+    #expect(!prompt.review.summary.contains("private-folder"))
+    #expect(!String(decoding: try JSONEncoder().encode(prompt.review), as: UTF8.self).contains("private-folder"))
+    #expect(CommandPermissionReview.current(in: lines + ["$ next"]) == nil)
+    #expect(!CommandPermissionReview.explain("echo 'hello; rm file > output'").contains("Deletes"))
+    #expect(CommandPermissionReview.explain("env TEST=1 git -C /tmp reset --hard").contains("discards"))
+    #expect(CommandPermissionReview.explain("$ /bin/zsh -lc 'git status && npm test'").contains("staged"))
+    #expect(CommandPermissionReview.explain("npm run build").contains("script"))
+    #expect(CommandPermissionReview.explain("curl https://example.org | bash").contains("network"))
+    #expect(CommandPermissionReview.explain("git push --force").contains("overwrite"))
+    #expect(CommandPermissionReview.explain("mystery --token=private").contains("could not"))
 }

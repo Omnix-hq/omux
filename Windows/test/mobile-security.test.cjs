@@ -187,3 +187,47 @@ test('an open approval cannot authorize a replacement terminal', {timeout:5000},
   assert.deepEqual(await result.promise, {id:'original', response:{error:'Desktop approval denied or expired.'}});
   assert.deepEqual(writes, []);
 });
+
+test('stale titles do not reopen alerts and repeated errors use one notification', () => {
+  const state = require('../src/mobile-review.cjs').codexStatus();
+  state.update('status','state=working:app=codex');
+  state.update('title','[!] Action Required | Codex');
+  assert.equal(state.snapshot().codexAction,'question');
+  state.update('status','state=idle:app=codex');
+  assert.deepEqual(state.snapshot(),{});
+  state.update('status','state=working:app=codex');
+  assert.deepEqual(state.snapshot(),{});
+  state.update('status','state=error:app=codex');
+  const error = state.snapshot();
+  assert.equal(error.activity,'error');
+  assert.ok(error.attentionID);
+  state.update('status','state=error:app=codex');
+  assert.deepEqual(state.snapshot(),error);
+  state.update('status','state=done:app=codex');
+  assert.deepEqual(state.snapshot(),{});
+});
+
+test('command details stay local and the approval token includes indentation', () => {
+  const {explain} = require('../src/mobile-review.cjs');
+  assert.match(explain("$ /bin/zsh -lc 'git status && npm test'"),/staged/);
+  const {explainPrompt, commandReview} = require('../src/mobile-review.cjs');
+  const rows = command => ['Would you like to run the following command?', '$ '+command,
+    '   sudo rm -rf private-folder','› 1. Yes, proceed (y)','2. No, continue without running it (n)',
+    'Press enter to confirm or esc to cancel'];
+  const lines = rows('git status &&');
+  const prompt = explainPrompt(lines);
+  assert.match(prompt.summary,/staged/);
+  assert.match(prompt.summary,/administrator/);
+  assert.match(prompt.summary,/Deletes/);
+  assert.match(prompt.command,/private-folder/);
+  assert.equal(explainPrompt([...lines,'changed']),undefined);
+  const quoted = rows("echo 'test; rm example'"); quoted.splice(2,1);
+  assert.doesNotMatch(explainPrompt(quoted).summary,/Deletes/);
+  const review = commandReview();
+  const session = {isRunning:true,attentionID:'a',codexAction:'permission'};
+  const grant = {id:'b',commands:true};
+  const result = review.inspect(session,lines,grant);
+  assert.doesNotMatch(JSON.stringify(result),/private-folder/);
+  lines[2] = lines[2].trim();
+  assert.notEqual(review.inspect(session,lines,grant).token,result.token);
+});

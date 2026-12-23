@@ -44,8 +44,8 @@ final class TailscaleSession {
         tool="$1"
         state=$("$tool" status --json --peers=false | /usr/bin/plutil -extract BackendState raw -o - -)
         [ "$state" = Stopped ] || exit 0
+        "$tool" up --timeout=10s < /dev/null || exit 1
         trap '"$tool" down' 0
-        "$tool" up --timeout=10s < /dev/null
         /bin/cat >/dev/null
         """#
 }

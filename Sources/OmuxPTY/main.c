@@ -370,6 +370,9 @@ static int restore_screen(int reply, uint32_t replay, ReplayResize sizes[], uint
     return result;
 }
 
+// Interrupt the viewer's poll on a terminal resize. Only the main loop does I/O.
+static void window_changed(int signal_number) { (void)signal_number; }
+
 static int attach(const char *directory, char *const command[], int framed) {
     struct winsize window = { .ws_row = 24, .ws_col = 80 };
     ioctl(STDIN_FILENO, TIOCGWINSZ, &window);
@@ -417,6 +420,9 @@ static int attach(const char *directory, char *const command[], int framed) {
         close(reply); close(control); return 1;
     }
     if (replay && !framed) tcflush(STDIN_FILENO, TCIFLUSH);
+    struct sigaction resize_action = { .sa_handler = window_changed };
+    sigemptyset(&resize_action.sa_mask);
+    sigaction(SIGWINCH, &resize_action, NULL);
     ioctl(STDIN_FILENO, TIOCGWINSZ, &window);
     message = (Message){ .kind = RESIZE, .client = client, .window = window, .size = 1 };
     control_message(control, &message);
@@ -427,7 +433,7 @@ static int attach(const char *directory, char *const command[], int framed) {
             { .fd = reply, .events = POLLIN }
         };
         int ready = poll(fds, 2, 150);
-        if (ready < 0 && errno == EINTR) continue;
+        if (ready < 0 && errno == EINTR) ready = 0;
         if (ready < 0) break;
         struct winsize updated;
         if (ioctl(STDIN_FILENO, TIOCGWINSZ, &updated) == 0 && memcmp(&updated, &window, sizeof(window)) != 0) {

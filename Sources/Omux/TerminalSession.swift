@@ -58,25 +58,33 @@ final class ShellView: LocalProcessTerminalView {
     var onOutput: ((ArraySlice<UInt8>) -> Void)?
     var onFocus: (() -> Void)?
     var onBell: (() -> Void)?
+    var onSelection: ((Bool) -> Void)?
     var onSubmit: (() -> Void)?
     var acceptsLocalAttachments = true
     var externalInput: ((ArraySlice<UInt8>) -> Void)?
     var codexActive = false
     var replay: TerminalReplay?
-    private var applyingReplay = false
+    private(set) var applyingReplay = false
     private var pendingTerminalClick: NSEvent?
     private var selectsLocalText = false
     private var selectionAtRelease: String?
 
     override func copy(_ sender: Any) {
-        guard selection.active, let text = selectionAtRelease ?? getSelection(), !text.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        copySelection(to: .general)
+    }
+
+    var selectedCommand: String? { selection.active ? (selectionAtRelease ?? getSelection()) : nil }
+
+    func copySelection(to clipboard: NSPasteboard) {
+        guard let text = selectedCommand, !text.isEmpty else { return }
+        clipboard.clearContents()
+        clipboard.setString(text, forType: .string)
     }
 
     override func selectionChanged(source: Terminal) {
         selectionAtRelease = nil
         super.selectionChanged(source: source)
+        onSelection?(selection.active)
     }
 
     func handleShiftReturn(_ event: NSEvent) -> Bool {
@@ -115,10 +123,6 @@ final class ShellView: LocalProcessTerminalView {
         if acceptsLocalAttachments {
             registerForDraggedTypes(TerminalAttachments.dragTypes)
         }
-    }
-
-    override func addCursorRect(_ rect: NSRect, cursor: NSCursor) {
-        super.addCursorRect(rect, cursor: cursor == .iBeam ? .arrow : cursor)
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
@@ -168,6 +172,7 @@ final class ShellView: LocalProcessTerminalView {
     }
 
     override func bell(source: Terminal) {
+        guard !applyingReplay else { return }
         super.bell(source: source)
         onBell?()
     }
@@ -206,15 +211,23 @@ final class ShellView: LocalProcessTerminalView {
         pendingTerminalClick = nil
         selectsLocalText = false
         selectionAtRelease = nil
-        NSCursor.iBeam.set()
-        guard allowMouseReporting, getTerminal().mouseMode != .off,
-              !event.modifierFlags.contains(.option) else {
+        // SwiftTerm starts at the first drag event. Anchor at the press instead,
+        // including when macOS coalesces the entire drag into a single event.
+        let reporting = allowMouseReporting && getTerminal().mouseMode != .off
+        if !reporting && event.clickCount == 1 && !event.modifierFlags.contains(.shift) {
+            window?.makeFirstResponder(self)
+            selectNone()
+            pendingTerminalClick = event
+            return
+        }
+        guard reporting, !event.modifierFlags.contains(.option) else {
             super.mouseDown(with: event)
             return
         }
         // Terminal applications can copy on mouse release. Keep selection
         // gestures local even when the application cannot be identified.
         if event.clickCount == 1, !event.modifierFlags.contains(.shift) {
+            selectNone()
             pendingTerminalClick = event
         } else {
             selectsLocalText = true
@@ -240,7 +253,6 @@ final class ShellView: LocalProcessTerminalView {
 
     override func mouseUp(with event: NSEvent) {
         defer {
-            NSCursor.arrow.set()
             if selection.active { selectionAtRelease = getSelection() }
         }
         if let down = pendingTerminalClick {
@@ -279,7 +291,10 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private(set) var exitCode: Int32?
     private(set) var activity: TerminalActivity?
     private var attentionID: UUID?
+    @ObservationIgnored var onAttention: ((UUID?, String?) -> Void)?
+    private(set) var hasSelection = false
     private var agentPermissionPending = false
+    private var lastHookSession: String?
     private var codexAction: CodexActionKind?
     private var codexProgramActivity: TerminalActivity?
     private var codexProgramAction: CodexActionKind?
@@ -291,7 +306,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private var directoryRefreshScheduled = false
     private var columns = 80
     private var rows = 24
-    private var scrollback = TerminalPreferences.scrollback
+    private var scrollback = 500 // SwiftTerm’s initial buffer capacity
     private var selectedPalette: String?
     private var terminalProfile = TerminalProfile()
     @ObservationIgnored private(set) var promptRevision = 0
@@ -320,6 +335,9 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
                         ?? TerminalPreferences.scrollback)
         applyPalette(defaults.string(forKey: TerminalPreferences.paletteKey) ?? "")
         view.processDelegate = self
+        view.onSelection = { [weak self] selected in
+            if self?.hasSelection != selected { self?.hasSelection = selected }
+        }
         view.onSubmit = { [weak self] in
             guard let self, self.activity == .blocked, self.codexAction == nil else { return }
             self.reportActivity(.working)
@@ -336,10 +354,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         }
         columns = terminal.cols
         rows = terminal.rows
-        var environment = ProcessInfo.processInfo.environment
-        environment["TERM"] = "xterm-256color"
-        environment["COLORTERM"] = "truecolor"
-        environment["TERM_PROGRAM"] = "omux"
+        var environment = Self.interactiveEnvironment(ProcessInfo.processInfo.environment)
         environment["OMUX_TERMINAL_ID"] = id.uuidString
         environment["OMUX_WORKSPACE_ID"] = workspaceID.uuidString
         let controlPath = Bundle.main.bundleURL.appending(path: "Contents/Helpers/omuxctl").path
@@ -365,7 +380,9 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         hub.register(info, screen: { [weak self] in self?.screen() ?? [] }, appearance: { [weak self] in
             guard let self else { return nil }
             return TerminalScreenColors.capture(self.view, profile: self.terminalProfile)
-        }, scrollback: { [weak self] in self?.remoteScrollback() ?? [] }, approvalScreen: { [weak self] in
+        }, history: { [weak self] cursor in
+            self?.remoteScrollback(before: cursor) ?? ([], nil)
+        }, approvalScreen: { [weak self] in
             guard let self, !view.canScroll || view.scrollPosition >= 1 else { return nil }
             return screen()
         }, attach: self.connection?.sshEndpoint == nil ? { [weak self] file in
@@ -373,6 +390,20 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         } : nil, write: { [weak self] bytes in
             self?.send(bytes)
         })
+    }
+
+    static func interactiveEnvironment(_ inherited: [String: String]) -> [String: String] {
+        var environment = inherited
+        // A noninteractive Codex launcher sets these for its own subprocesses.
+        // Preserve a user's independent NO_COLOR preference.
+        if inherited["CODEX_CI"] == "1", inherited["TERM"] == "dumb" || inherited["TERM_PROGRAM"] == "omux" {
+            environment.removeValue(forKey: "CODEX_CI")
+            if inherited["NO_COLOR"] == "1" { environment.removeValue(forKey: "NO_COLOR") }
+        }
+        environment["TERM"] = "xterm-256color"
+        environment["COLORTERM"] = "truecolor"
+        environment["TERM_PROGRAM"] = "omux"
+        return environment
     }
 
     private var info: TerminalSessionInfo {
@@ -395,19 +426,47 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             .replacingOccurrences(of: "\u{0}", with: " ") ?? ""
     }
 
-    private func remoteScrollback() -> [String] {
+    private struct HistoryAnchor {
+        let id = UUID()
+        weak var line: BufferLine?
+        let index: Int
+        let fingerprint: Int
+    }
+    @ObservationIgnored private var historyAnchors: [HistoryAnchor] = []
+
+    // Anchor to a retained row rather than the distance from a moving prompt.
+    // A trimmed, recycled or reflowed row ends this read instead of splicing unrelated output.
+    private func remoteScrollback(before cursor: UUID?) -> ([String], UUID?) {
         let terminal = view.getTerminal()
-        guard !terminal.isCurrentBufferAlternate else { return [] }
-        let visibleStart = terminal.getTopVisibleRow()
+        guard !terminal.isCurrentBufferAlternate else { return ([], nil) }
+        var end = terminal.getTopVisibleRow()
+        if let cursor {
+            guard let anchor = historyAnchors.first(where: { $0.id == cursor }), let line = anchor.line,
+                  text(of: line, in: terminal).hashValue == anchor.fingerprint,
+                  let index = (0..<min(end, anchor.index + 1)).reversed().first(where: {
+                      terminal.bufferLine(atRow: $0) === line
+                  }) else { return ([], nil) }
+            end = index
+        }
         var lines: [String] = []
         var remainingBytes = 64 * 1024
-        for row in (max(0, visibleStart - 400)..<visibleStart).reversed() {
+        for row in (max(0, end - 400)..<end).reversed() {
             let value = text(of: terminal.bufferLine(atRow: row), in: terminal)
             remainingBytes -= value.utf8.count + 1
             if remainingBytes < 0 { break }
             lines.append(value)
         }
-        return lines.reversed()
+        let start = end - lines.count
+        guard start > 0, let first = lines.last, let line = terminal.bufferLine(atRow: start) else {
+            return (lines.reversed(), nil)
+        }
+        if let existing = historyAnchors.last(where: { $0.line === line && $0.index == start && $0.fingerprint == first.hashValue }) {
+            return (lines.reversed(), existing.id)
+        }
+        let anchor = HistoryAnchor(line: line, index: start, fingerprint: first.hashValue)
+        if historyAnchors.count >= 128 { historyAnchors.removeFirst() }
+        historyAnchors.append(anchor)
+        return (lines.reversed(), anchor.id)
     }
 
     func showFind(query: String? = nil) {
@@ -474,8 +533,10 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
 
     func reportAgentEvent(_ event: AgentHookEvent) {
         if event.provider == .codex && codexProgramActivity != nil { return }
+        let changed = lastHookSession != event.sessionID || agentPermissionPending != (event.kind == .permission)
+        lastHookSession = event.sessionID
         agentPermissionPending = event.kind == .permission
-        reportActivity(event.kind.activity, newEvent: true)
+        reportActivity(event.kind.activity, newEvent: changed, provider: event.provider.title)
     }
 
     private func receiveCodexStatus(_ bytes: ArraySlice<UInt8>) {
@@ -501,6 +562,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             guard fields.count == 2 else { return }
             action = nil
         }
+        if state != .working { codexTitleRequiresAction = false }
         codexProgramActivity = state
         view.codexActive = true
         codexProgramAction = action
@@ -510,22 +572,44 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private func updateCodexActivity() {
         guard let codexProgramActivity else { return }
         // Codex puts async questions in the title while a turn is still working.
-        let action = codexProgramAction ?? (codexTitleRequiresAction ? .question : nil)
+        let action = codexProgramAction ?? (codexProgramActivity == .working && codexTitleRequiresAction ? .question : nil)
         let changedKind = codexAction != nil && action != nil && codexAction != action
         codexAction = action
         reportActivity(action == nil ? codexProgramActivity : .blocked, newEvent: changedKind)
     }
 
-    func reportActivity(_ activity: TerminalActivity?, newEvent: Bool = false) {
+    func reportActivity(_ activity: TerminalActivity?, newEvent: Bool = false, provider: String? = nil) {
         if activity != .blocked { agentPermissionPending = false }
-        if activity != self.activity || newEvent {
-            switch activity {
-            case .blocked, .done, .error: attentionID = UUID()
-            default: attentionID = nil
-            }
+        let previous = attentionID
+        // A replay may restore the permission guard, but cannot create a fresh alert.
+        if view.applyingReplay || (activity != .blocked && activity != .error) {
+            attentionID = nil
+        } else if activity != self.activity || newEvent || attentionID == nil {
+            attentionID = UUID()
         }
         self.activity = activity
         hub.update(info)
+        guard !view.applyingReplay, previous != attentionID else { return }
+        let message: String? = switch activity {
+        case .blocked:
+            switch codexAction {
+            case .permission: "Codex is waiting for permission"
+            case .auth: "Codex needs you to sign in"
+            case .question: "Codex has a question"
+            case nil: provider.map { "\($0) is waiting for permission" } ?? "Terminal is waiting for input"
+            }
+        case .error: "Terminal reported an error"
+        default: nil
+        }
+        onAttention?(attentionID, message)
+    }
+
+    var hasCommandRequest: Bool {
+        isRunning && activity == .blocked && (codexAction == .permission || agentPermissionPending)
+    }
+
+    func commandPrompt() -> CommandPermissionReview.Prompt? {
+        hasCommandRequest ? hub.commandPermission(in: id) : nil
     }
 
     var processID: pid_t? {
@@ -652,6 +736,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         codexTitleRequiresAction = false
         agentPermissionPending = false
         attentionID = nil
+        onAttention?(nil, nil)
         self.exitCode = exitCode
         hub.update(info)
     }

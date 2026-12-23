@@ -4,6 +4,7 @@ import OmuxSessions
 
 @MainActor @Observable
 final class EmbeddedNetwork {
+    static let followKey = "OmuxAutomaticPrivateNetwork"
     private let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/omux-network")
     var available: Bool { FileManager.default.isExecutableFile(atPath: executable.path) }
     private(set) var running = false
@@ -14,6 +15,22 @@ final class EmbeddedNetwork {
     @ObservationIgnored private var pending: [UInt16: @MainActor (Bool) -> Void] = [:]
     @ObservationIgnored private weak var host: RemoteSessionHost?
 
+    static func shouldConnect(automatic: Bool, installed: Bool, address: String?, interfaces: [String]) -> Bool {
+        automatic && !installed && address == nil && !interfaces.contains(where: MobileAccessView.isPrivateTunnelAddress)
+    }
+
+    // Starting the private node never enables Mobile Access or issues an invitation.
+    func follow(_ host: RemoteSessionHost, automatic: Bool, installed: Bool) {
+        guard automatic, !installed else { stop(); return }
+        guard available, !running else { return }
+        guard Self.shouldConnect(automatic: automatic, installed: installed, address: host.approvedAddress,
+                                 interfaces: MobileAccessView.ipv4Addresses()) else {
+            status = "Using the existing network"
+            return
+        }
+        launch(host)
+    }
+
     func start(_ host: RemoteSessionHost) {
         guard available, !running, host.isAvailable, host.approvedAddress == nil else { return }
         let alert = NSAlert()
@@ -22,6 +39,11 @@ final class EmbeddedNetwork {
         alert.addButton(withTitle: "Connect")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn, host.isAvailable, host.approvedAddress == nil else { return }
+        launch(host)
+    }
+
+    private func launch(_ host: RemoteSessionHost) {
+        guard !running else { return }
         let process = Process(), commands = Pipe(), events = Pipe()
         process.executableURL = executable
         process.environment = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"]

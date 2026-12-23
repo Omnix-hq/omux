@@ -573,7 +573,8 @@ public final class RemoteSessionHost {
                    info.activity == .blocked, info.attentionID != nil,
                    info.codexAction == .permission, info.requiresMacReview != true {
                     info.canApproveCodexPermission = true
-                    if request.operation == .list, let attention = info.attentionID,
+                    if (request.operation == .list || (request.operation == .screen && request.sessionID == info.id)),
+                       let attention = info.attentionID,
                        !answeredCommandPermissions.contains(attention) {
                         info.commandPermissionReview = hub.commandPermission(in: info.id)?.review
                     }
@@ -621,6 +622,15 @@ public final class RemoteSessionHost {
                 guard currentGrant(deviceID)?.id == token else {
                     reply.error = "Trust ended. Refresh and retry in Strict Mode."
                     return reply
+                }
+                // Only structured decisions from an explicitly opted-in phone qualify.
+                // The command handler below still checks the live prompt, token and replay state.
+                if request.operation == .commandPermission {
+                    guard session.canApproveCodexPermission == true, accountPermitsAccess?() == true else {
+                        reply.error = "Phone approvals are no longer enabled."
+                        return reply
+                    }
+                    break
                 }
                 if currentQuestion { break }
                 if request.operation == .input, request.attentionID == nil, session.attentionID == nil,
@@ -677,9 +687,11 @@ public final class RemoteSessionHost {
         case .screen:
             if let session, let screen = hub.snapshot(for: session.id,
                     includeAppearance: request.includeAppearance == true,
-                    includeScrollback: request.includeScrollback == true && session.canApproveCodexPermission != true) {
+                    includeScrollback: request.includeScrollback == true && session.canApproveCodexPermission != true,
+                    historyBefore: session.canApproveCodexPermission == true ? nil : request.historyBefore) {
                 reply.screen = TerminalSnapshot(session: session, sequence: screen.sequence, lines: screen.lines,
-                                                appearance: screen.appearance, scrollback: screen.scrollback)
+                                                appearance: screen.appearance, scrollback: screen.scrollback,
+                                                historyCursor: screen.historyCursor)
             }
             else { reply.error = "This terminal is no longer available." }
         case .input:

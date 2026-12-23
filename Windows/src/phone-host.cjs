@@ -43,14 +43,14 @@ function phoneHost({window,dialog,userData,terminals,folder}, runtime=require('e
     if (!entry) {
       if (!/[\x1b\x9d]/.test(data)) return;
       const {Terminal} = app.isPackaged ? require('./xterm.js') : require('@xterm/xterm');
-      const parser = new Terminal({rows:2, cols:80, scrollback:0});
+      const parser = new Terminal({rows:48, cols:80, scrollback:0});
       const status = require('./mobile-review.cjs').codexStatus();
       parser.parser.registerOscHandler(7501, value => {
         if (value.length <= 120) status.update('status',value);
         return true;
       });
       parser.onTitleChange(title => status.update('title',title.slice(0,120)));
-      entry = {status,parser,pending:0};
+      entry = {status,parser,pending:0,review:require('./mobile-review.cjs').commandReview()};
       codex.set(id,entry);
     }
     // Never authorize a write against the previous prompt while xterm catches up.
@@ -94,11 +94,24 @@ function phoneHost({window,dialog,userData,terminals,folder}, runtime=require('e
       network.stdin.write('+'+port+'\n');
     });
   }
+  function approvalLines(entry) {
+    if (!entry || entry.pending) return;
+    const buffer=entry.parser.buffer.active;
+    return Array.from({length:entry.parser.rows},(_,row)=>buffer.getLine(buffer.baseY+row)?.translateToString(true) || '');
+  }
   async function request(connection,req) {
     if(!auth.authorized()) return {error:'Sign in to Omnix on the desktop.'};
-    const sessions=snapshots.filter(s=>terminals.running(s.id)).map(s=>({...s,...prompt(s.id)}));
+    const sessions=snapshots.filter(s=>terminals.running(s.id)).map(snapshot=>{
+      const session={...snapshot,...prompt(snapshot.id)};
+      const entry=codex.get(session.id);
+      if (paired && !viewOnly && entry && session.codexAction==='permission' && trust.active()?.commands) {
+        const review=entry.review.inspect(session,approvalLines(entry),trust.active());
+        if (review) Object.assign(session,{canApproveCodexPermission:true,requiresMacReview:false,commandPermissionReview:review});
+      }
+      return session;
+    });
     if(req.operation==='list') return {
-      trustedSession:trust.active()?.id,
+      supportsReview:true, trustedSession:trust.active()?.id,
       sessions:sessions.map(({lines,scrollback,profile,...info})=>info),
       previewPorts:grant && grant.until>Date.now()?[grant.port]:[]
     };
@@ -119,8 +132,20 @@ function phoneHost({window,dialog,userData,terminals,folder}, runtime=require('e
       if (req.operation?.startsWith('attachment')) files.discard(connection);
       return {error:current.requiresMacReview ? 'Review this request on the desktop.' : 'Terminal updating. Retry shortly.'};
     }
+    if (current.codexAction==='permission' && req.operation!=='screen') {
+      const entry=codex.get(current.id);
+      if (!current.canApproveCodexPermission || !entry || req.operation!=='commandPermission' || !paired || viewOnly)
+        return {error:'Review the request on the desktop.'};
+      const key=entry.review.decide(req,current,approvalLines(entry),trust.active());
+      if(!key) return {error:'Permission changed or trust ended. Review the current request.'};
+      terminals.write(current.id,key);
+      return {accepted:true};
+    }
     if(req.operation==='screen') {
       const {lines,scrollback,profile,...session}=current;
+      if (session.canApproveCodexPermission) {
+        return {screen:{session,sequence:0,lines:approvalLines(codex.get(session.id)),scrollback:[]}};
+      }
       return {screen:{session,sequence:0,lines,scrollback}};
     }
     if(req.operation==='reviewSnapshot'){
@@ -253,7 +278,7 @@ function phoneHost({window,dialog,userData,terminals,folder}, runtime=require('e
           return;
         }
         case 'state': return {account:auth.state(),addresses:addresses(),active:!!worker||!!network,
-          status,link,paired,viewOnly,trustedUntil:trust.active()?.until,login:!!login,preview:grant?.until>Date.now()?grant.port:null,
+          status,link,paired,viewOnly,trustedUntil:trust.active()?.until,commandTrust:trust.active()?.commands,login:!!login,preview:grant?.until>Date.now()?grant.port:null,
           files:arg ? files.list() : [],streaming:!!worker};
         case 'frames':
           if(worker && Array.isArray(arg))snapshots=arg.map(s=>({...s,directory:folder(s.id),workspacePath:folder(s.id),
@@ -274,9 +299,9 @@ function phoneHost({window,dialog,userData,terminals,folder}, runtime=require('e
           const result=dialog.showMessageBoxSync(window,{
             type:'warning',message:'Trust this phone for '+arg+' minutes?',
             detail:'This phone can run arbitrary commands as you in all terminals. Uploads and saved path pastes still require approval.',
-            buttons:['Cancel','Start Trusted Session'],defaultId:0,cancelId:0
+            buttons:['Cancel','Trust input only','Trust input and Codex command decisions'],defaultId:0,cancelId:0
           });
-          if(result===1 && owner===worker && paired && !viewOnly && auth.authorized())trust.start(arg);
+          if([1,2].includes(result) && owner===worker && paired && !viewOnly && auth.authorized())trust.start(arg,result===2);
           break;
         }
         case 'endTrust':trust.end();break;

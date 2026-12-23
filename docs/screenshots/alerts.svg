@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title">
+  <title id="title">A notification flags the API workspace while the website workspace is in focus.</title>
+  <rect width="640" height="360" rx="22" fill="#192846"/>
+  <rect x="24" y="26" width="592" height="259" rx="13" fill="#0c1018" stroke="#465676"/>
+  <path d="M274 26V285" stroke="#465676"/>
+  <rect x="38" y="80" width="222" height="60" rx="9" fill="#23599f"/>
+  <g font-family="system-ui,sans-serif" font-size="20" fill="#f3f7ff">
+    <text x="49" y="62" font-weight="600">Windows</text>
+    <text x="56" y="118" font-weight="600">Website</text>
+    <text x="56" y="187" font-weight="600">API</text>
+    <text x="56" y="218" fill="#ffda98">Build finished</text>
+    <path d="M226 169a10 10 0 0 1 20 0v7l4 6h-28l4-6zM233 187q3 5 6 0" stroke="#ffcd7a" stroke-width="2.5" fill="none" stroke-linejoin="round"/>
+    <g font-family="Menlo,monospace" font-size="18">
+      <text x="300" y="77" fill="#7de0bb">$ npm run dev</text>
+      <text x="300" y="112" fill="#b8cce9">Serving localhost:5173</text>
+    </g>
+    <g stroke="#ffcd7a" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="236" cy="174" rx="31" ry="30" transform="rotate(-12 236 174)"/>
+      <path d="M417 302Q407 213 275 181M287 195L273 181L293 174"/>
+    </g>
+    <text x="285" y="333" fill="#ffda98" font-weight="600">Open the flagged workspace</text>
+  </g>
+</svg>

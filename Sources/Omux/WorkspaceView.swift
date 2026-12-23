@@ -100,6 +100,7 @@ struct WorkspaceView: View {
     let windows: WorkspaceWindows
     let windowID: UUID
     let updates: DesktopUpdates
+    @ViewState private var chooseSpaceAfterSignIn = false
     @ViewState private var pendingCommand: (() -> Void)?
     @ViewState private var renameTarget: Workspace?
     @ViewState private var workspaceName = ""
@@ -199,9 +200,26 @@ struct WorkspaceView: View {
         .onChange(of: model.account.phase) { previous, current in
             if current == .signedIn, previous == .waitingForBrowser || previous == .confirming {
                 windows.raiseActiveWindow()
+                chooseSpaceAfterSignIn = model.showsAccount && model.account.project?.url == SupabaseProject.omnix?.url
             }
         }
-        .sheet(isPresented: $model.showsAccount) {
+        .task(id: model.account.identity?.id) {
+            model.omnixLabels = [:]
+            guard let owner = model.account.identity?.id, model.account.project?.url == SupabaseProject.omnix?.url else { return }
+            let api = OmnixProjectAPI(account: model.account, owner: owner)
+            do {
+                let links: [OmnixProjectLink] = try await api.get("/omux/links")
+                guard !links.isEmpty else { return }
+                let spaces: [WorkSpaceOption] = try await api.get("/workspaces")
+                model.omnixLabels = OmnixProjectLink.labels(links, spaces: spaces)
+            } catch {
+                // The workspace picker reports connection errors and offers Refresh.
+            }
+        }
+        .sheet(isPresented: $model.showsAccount, onDismiss: {
+            if chooseSpaceAfterSignIn && model.account.phase == .signedIn { model.issueSource = .omnix }
+            chooseSpaceAfterSignIn = false
+        }) {
             BrowserAccountView(account: model.account)
         }
         .sheet(isPresented: $model.showsMobileAccess) {
@@ -321,6 +339,11 @@ struct WorkspaceView: View {
                        shortcutHint: newWorkspace.flatMap { shortcutHint($0) }, action: model.newWorkspace)
             Menu {
                 Button("New Workspace", action: model.newWorkspace)
+                Button("New Workspace with Omnix…") {
+                    let previous = model.active.id
+                    model.newWorkspace()
+                    if model.active.id != previous { model.issueSource = .omnix }
+                }
                 Button("New Browser Workspace", action: model.newBrowserWorkspace)
                 Button("Open Folder…", action: model.chooseFolder)
                 Button("Workspace Templates…") { model.showsWorkspaceTemplates = true }
@@ -384,7 +407,8 @@ struct WorkspaceView: View {
             .buttonStyle(.bordered)
             .padding(.bottom, 8)
             Button { model.issueSource = .omnix } label: {
-                Label("Omnix", systemImage: "checklist").frame(maxWidth: .infinity)
+                Label(model.omnixLabels[model.active.id] ?? (model.account.identity == nil ? "Omnix" : "Choose Omnix space"),
+                      systemImage: "checklist").lineLimit(1).frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered).padding(.horizontal, 10).padding(.bottom, 8)
             .help("Browse tasks, decisions and initiatives")

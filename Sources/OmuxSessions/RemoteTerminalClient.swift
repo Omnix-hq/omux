@@ -157,9 +157,10 @@ public final class RemoteTerminalClient {
         return sessions
     }
 
-    public func screen(for id: UUID, includeAppearance: Bool = false, includeScrollback: Bool = false) async throws -> TerminalSnapshot {
+    public func screen(for id: UUID, includeAppearance: Bool = false, includeScrollback: Bool = false,
+                       historyBefore: UUID? = nil) async throws -> TerminalSnapshot {
         let reply = try await request(.screen, sessionID: id, includeAppearance: includeAppearance ? true : nil,
-                                      includeScrollback: includeScrollback ? true : nil)
+                                      includeScrollback: includeScrollback ? true : nil, historyBefore: historyBefore)
         guard let screen = reply.screen else { throw RemoteSessionError.invalidMessage }
         return screen
     }
@@ -181,7 +182,7 @@ public final class RemoteTerminalClient {
 
     func request(_ operation: RemoteRequest.Operation, sessionID: UUID? = nil, bytes: Data? = nil,
                  attentionID: UUID? = nil, replyID: UUID? = nil,
-                 includeAppearance: Bool? = nil, includeScrollback: Bool? = nil, attachmentName: String? = nil,
+                 includeAppearance: Bool? = nil, includeScrollback: Bool? = nil, historyBefore: UUID? = nil, attachmentName: String? = nil,
                  pasteUpload: Bool? = nil, uploadFolder: String? = nil, uploadConflict: String? = nil,
                  approvalToken: Data? = nil, approveCommand: Bool? = nil, trustedSession: UUID? = nil,
                  reviewKind: String? = nil, previewPort: UInt16? = nil, timeout: Duration = .seconds(8)) async throws -> RemoteReply {
@@ -189,7 +190,7 @@ public final class RemoteTerminalClient {
         let id = UUID()
         let request = RemoteRequest(id: id, operation: operation, sessionID: sessionID, bytes: bytes,
                                     attentionID: attentionID, replyID: replyID, includeAppearance: includeAppearance,
-                                    includeScrollback: includeScrollback, attachmentName: attachmentName,
+                                    includeScrollback: includeScrollback, historyBefore: historyBefore, attachmentName: attachmentName,
                                     pasteUpload: pasteUpload, uploadFolder: uploadFolder, uploadConflict: uploadConflict,
                                     approvalToken: approvalToken, approveCommand: approveCommand,
                                     trustedSession: trustedSession, reviewKind: reviewKind, previewPort: previewPort)

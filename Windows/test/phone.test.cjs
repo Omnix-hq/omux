@@ -167,13 +167,14 @@ test('a receipt stays on disk until the user explicitly approves the trash dialo
 
 test('paired phone opens only the current Codex question during trusted access', {timeout:15000}, async t => {
   const dir=fixture(t), writes=[];
+  let trustChoice=1;
   fs.writeFileSync(path.join(dir,'account.bin'), JSON.stringify({user:'fixture',access:'fixture',expires:Date.now()+3600000}));
   const {phoneHost}=require('../src/phone-host.cjs');
   const desktop=phoneHost({
     userData:dir, folder:()=>dir, terminals:{instance:id=>id==='pane'?id:null,running:id=>id==='pane',write:(_,text)=>writes.push(text)},
     window:{isFocused:()=>true,isDestroyed:()=>false,isMinimized:()=>false,isVisible:()=>true,flashFrame(){}},
     dialog:{showMessageBox:async(_,opts)=>({response:opts.message.startsWith('Does your phone') || opts.detail.includes('Action attachmentStart') ? 1 : 0}),
-      showMessageBoxSync:()=>1}
+      showMessageBoxSync:()=>trustChoice}
   },{app:{},powerMonitor:new (require('node:events').EventEmitter)(),
     safeStorage:{decryptString:b=>b.toString(),isEncryptionAvailable:()=>true}},
   {node:process.execPath,loopback:true});
@@ -228,4 +229,29 @@ test('paired phone opens only the current Codex question during trusted access',
   await status('state=clear');
   assert.ok((await input(open,grant)).error);
   assert.deepEqual(writes,[open,'\x1b[B','\r','Green']);
+  await status('state=blocked:app=codex:kind=permission');
+  const command=text=>desktop.observeOutput('pane','\x1b[2J\x1b[H'+[
+    'Would you like to run the following command?', '$ '+text, '› 1. Yes, proceed (y)',
+    '2. No, and tell Codex what to do differently (esc)', 'Press enter to confirm or esc to cancel'
+  ].join('\r\n'));
+  await command('git status');
+  assert.equal((await send(device,'list')).sessions[0].commandPermissionReview,undefined);
+  await desktop.action('endTrust');
+  trustChoice=2;
+  await desktop.action('trust',15);
+  const pending=await send(device,'list');
+  assert.equal(pending.supportsReview,true);
+  const decide=async list=>{
+    const session=list.sessions[0];
+    device.write(JSON.stringify({id:'4',operation:'commandPermission',sessionID:'pane',
+      attentionID:session.attentionID,trustedSession:list.trustedSession,
+      approvalToken:session.commandPermissionReview.token,approveCommand:true})+'\n');
+    return JSON.parse((await once(device,'data'))[0]);
+  };
+  await command('git diff');
+  assert.ok((await decide(pending)).error);
+  const updated=await send(device,'list');
+  assert.equal((await decide(updated)).accepted,true);
+  assert.ok((await decide(updated)).error);
+  assert.deepEqual(writes,[open,'\x1b[B','\r','Green','y']);
 });

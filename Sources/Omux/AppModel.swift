@@ -228,6 +228,7 @@ final class AppModel {
     var fileCreation: FileCreation?
     var gitDiff: GitDiffRequest?
     var issueSource: IssueSource?
+    var omnixLabels: [UUID: String] = [:]
     var showsOmnixTaskHandoff = false
     var workspaceForPullRequest: Workspace?
     private var previousFocus: [FocusTarget] = []
@@ -249,7 +250,8 @@ final class AppModel {
     }
 
     struct TerminalAlert: Identifiable {
-        let eventID = UUID()
+        var eventID = UUID()
+        var automatic = false
         let id: UUID
         let workspaceID: UUID
         let title: String
@@ -1085,9 +1087,6 @@ final class AppModel {
                 return LocalCommandReply(error: "Provide a running terminal and a valid status.")
             }
             terminal.reportActivity(TerminalActivity(rawValue: value))
-            if ["blocked", "error"].contains(value), let info = sessions.sessions.first(where: { $0.id == id }) {
-                postTerminalAlert(id: id, workspaceID: info.workspaceID, title: "Terminal needs attention: " + value)
-            }
         case .agentHook:
             guard let id = command.id, let event = command.agentEvent,
                   event.provider.accepts(sessionID: event.sessionID),
@@ -1106,9 +1105,6 @@ final class AppModel {
             terminal.reportAgentEvent(event)
             services.updateAgent(AgentRecord(provider: event.provider, sessionID: event.sessionID, directory: directory,
                                              terminalID: terminal.id, activity: event.kind.activity, date: .now))
-            if event.kind == .permission {
-                postTerminalAlert(id: id, workspaceID: workspace.id, title: "\(event.provider.title) is waiting for permission")
-            }
         case .events:
             return LocalCommandReply(error: "The terminal event stream is unavailable.")
         case .browser:
@@ -1199,7 +1195,7 @@ final class AppModel {
         terminalAlerts.removeAll { $0.workspaceID == workspace.id }
         for tab in workspace.tree.panes.flatMap(\.tabs) {
             if case .terminal(let terminal) = tab.content {
-                destination.observeBell(from: terminal, workspaceID: workspace.id)
+                destination.observeAlerts(from: terminal, workspaceID: workspace.id)
             }
         }
         destination.insertWorkspace(workspace, after: destination.selectedWorkspaceID)
@@ -1262,19 +1258,30 @@ final class AppModel {
                               connection: WorkspaceConnection? = nil) -> Surface {
         let session = TerminalSession(directory: directory, workspaceID: workspaceID, hub: sessions,
                                       saved: saved, keepAlive: true, helper: services.terminalHelper, connection: connection)
-        observeBell(from: session, workspaceID: workspaceID)
+        observeAlerts(from: session, workspaceID: workspaceID)
         return Surface(content: .terminal(session))
     }
 
-    private func observeBell(from session: TerminalSession, workspaceID: UUID) {
-        session.view.onBell = { [weak self, weak session] in
+    private func observeAlerts(from session: TerminalSession, workspaceID: UUID) {
+        session.onAttention = { [weak self, weak session] event, title in
             guard let self, let session else { return }
+            terminalAlerts.removeAll { $0.id == session.id && $0.automatic }
+            guard let event, let title, session.isRunning else { return }
+            postTerminalAlert(id: session.id, workspaceID: workspaceID, title: title, event: event)
+        }
+        session.view.onBell = { [weak self, weak session] in
+            guard let self, let session, session.isRunning, session.activity != .blocked,
+                  UserDefaults.standard.bool(forKey: TerminalPreferences.bellKey),
+                  !terminalAlerts.contains(where: { $0.id == session.id }),
+                  !(NSApp?.isActive == true && session.view.window?.isKeyWindow == true &&
+                    session.view.window?.firstResponder === session.view) else { return }
             postTerminalAlert(id: session.id, workspaceID: workspaceID, title: "\(session.title) rang the bell")
         }
     }
 
-    private func postTerminalAlert(id: UUID, workspaceID: UUID, title: String) {
-        let alert = TerminalAlert(id: id, workspaceID: workspaceID, title: title, date: .now)
+    private func postTerminalAlert(id: UUID, workspaceID: UUID, title: String, event: UUID? = nil) {
+        let alert = TerminalAlert(eventID: event ?? UUID(), automatic: event != nil,
+                                  id: id, workspaceID: workspaceID, title: title, date: .now)
         terminalAlerts.removeAll { $0.id == id }
         terminalAlerts.insert(alert, at: 0)
         notificationHistory.insert(alert, at: 0)

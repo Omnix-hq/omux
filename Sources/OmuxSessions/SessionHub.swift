@@ -49,6 +49,7 @@ public struct TerminalSnapshot: Codable, Sendable {
     public let lines: [String]
     public var appearance: TerminalAppearance? = nil
     public var scrollback: [String]? = nil
+    public var historyCursor: UUID? = nil
 }
 
 public struct TerminalEvent: Codable, Sendable {
@@ -77,7 +78,7 @@ public final class SessionHub {
         var info: TerminalSessionInfo
         let screen: () -> [String]
         let approvalScreen: (() -> [String]?)?
-        let scrollback: (() -> [String])?
+        let history: ((UUID?) -> (lines: [String], cursor: UUID?))?
         let appearance: (() -> TerminalAppearance?)?
         let write: (Data) -> Void
         let attach: ((URL) -> Bool)?
@@ -116,11 +117,14 @@ public final class SessionHub {
         return result + remaining.values.map { visibleInfo($0.info) }.sorted { $0.id.uuidString < $1.id.uuidString }
     }
 
-    public func snapshot(for id: UUID, includeAppearance: Bool = false, includeScrollback: Bool = false) -> TerminalSnapshot? {
+    public func snapshot(for id: UUID, includeAppearance: Bool = false, includeScrollback: Bool = false,
+                         historyBefore: UUID? = nil) -> TerminalSnapshot? {
         guard let endpoint = endpoints[id] else { return nil }
-        return TerminalSnapshot(session: visibleInfo(endpoint.info), sequence: sequence, lines: endpoint.screen(),
-                                appearance: includeAppearance ? endpoint.appearance?() : nil,
-                                scrollback: includeScrollback ? endpoint.scrollback?() : nil)
+        let page = includeScrollback ? endpoint.history?(historyBefore) : nil
+        return TerminalSnapshot(session: visibleInfo(endpoint.info), sequence: sequence,
+                                lines: historyBefore == nil ? endpoint.screen() : [],
+                                appearance: includeAppearance && historyBefore == nil ? endpoint.appearance?() : nil,
+                                scrollback: page?.lines, historyCursor: page?.cursor)
     }
 
     /// Subscribe before enumerating sessions. If a consumer misses a sequence, it can
@@ -177,15 +181,18 @@ public final class SessionHub {
     public func register(_ info: TerminalSessionInfo, screen: @escaping () -> [String],
                          appearance: (() -> TerminalAppearance?)? = nil,
                          scrollback: (() -> [String])? = nil,
+                         history: ((UUID?) -> (lines: [String], cursor: UUID?))? = nil,
                          approvalScreen: (() -> [String]?)? = nil,
                          attach: ((URL) -> Bool)? = nil,
                          write: @escaping (Data) -> Void) {
         endpoints[info.id] = Endpoint(info: info, screen: screen, approvalScreen: approvalScreen,
-                                      scrollback: scrollback, appearance: appearance, write: write, attach: attach)
+                                      history: history ?? scrollback.map { read in
+                                          { cursor in (cursor == nil ? read() : [], nil) }
+                                      }, appearance: appearance, write: write, attach: attach)
         emit(.opened, info: info)
     }
 
-    func commandPermission(in id: UUID) -> CommandPermissionReview.Prompt? {
+    public func commandPermission(in id: UUID) -> CommandPermissionReview.Prompt? {
         guard let lines = endpoints[id]?.approvalScreen?() else { return nil }
         return CommandPermissionReview.current(in: lines)
     }
