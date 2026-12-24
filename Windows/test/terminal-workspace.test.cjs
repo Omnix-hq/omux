@@ -453,6 +453,62 @@ test('a project removed during confirmation leaves the current workspace and ter
   assert.deepEqual(loadWorkspace(file), { workspace: opened, recovery: null });
 });
 
+test('switching projects waits for terminal shutdown and keeps the old layout if it fails', async t => {
+  const dir = temporary(t);
+  const original = fs.mkdirSync(path.join(dir, 'Original project'), { recursive: true });
+  const replacement = fs.mkdirSync(path.join(dir, 'Replacement project'), { recursive: true });
+  const file = path.join(dir, 'workspace-v1.json');
+  const previous = saveWorkspace(file, freshWorkspace(original));
+  const handlers = new Map();
+  const window = new EventEmitter();
+  const frame = { url: APP_URL };
+  const owner = Object.assign(new EventEmitter(), { mainFrame: frame, isDestroyed: () => false });
+  window.webContents = owner;
+  let ending = Promise.withResolvers();
+  let phoneResets = 0;
+  t.mock.method(require('../src/session-client.cjs'), 'persistentSessions', () => ({
+    hasLive: () => true,
+    list: async () => [],
+    closeAll: () => ending.promise,
+    start: async (_request, folder) => ({ folder }),
+    shutdown: async () => {}
+  }));
+  const stop = attachWorkspace({
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+    dialog: {
+      showOpenDialog: async () => ({ canceled: false, filePaths: [replacement] }),
+      showMessageBox: async () => ({ response: 1 })
+    },
+    phoneHost: () => ({ reset() { phoneResets++; }, stop() {} }),
+    window, userData: dir, sessionRuntime: {}
+  });
+  t.after(stop);
+  const event = { sender: owner, senderFrame: frame };
+  const open = () => handlers.get('workspace:open')(event);
+  const start = () => handlers.get('terminal:start')(event, {});
+
+  const failedSwitch = open();
+  await nextTurn();
+  assert.deepEqual(loadWorkspace(file).workspace, previous);
+  assert.throws(start, /project switch is in progress/);
+  const failure = assert.rejects(failedSwitch, /Could not end the old terminals/);
+  ending.reject(new Error('Could not end the old terminals'));
+  await failure;
+  assert.deepEqual(loadWorkspace(file).workspace, previous);
+  assert.equal(phoneResets, 0);
+
+  ending = Promise.withResolvers();
+  const retry = open();
+  await nextTurn();
+  assert.deepEqual(loadWorkspace(file).workspace, previous);
+  ending.resolve();
+  const opened = await retry;
+  assert.equal(opened.folder, replacement);
+  assert.deepEqual(loadWorkspace(file).workspace, opened);
+  assert.deepEqual(await start(), { folder: replacement });
+  assert.equal(phoneResets, 1);
+});
+
 test('workspace IPC reports recovery, rejects other windows and frames, and preserves a cancelled selection', async t => {
   const dir = temporary(t);
   const file = path.join(dir, 'workspace-v1.json');

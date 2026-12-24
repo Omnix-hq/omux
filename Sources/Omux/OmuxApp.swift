@@ -7,12 +7,6 @@ struct OmuxApp: App {
     @ViewState private var windows = WorkspaceWindows()
     @ViewState private var updates = DesktopUpdates()
 
-    private var menuIcon: NSImage {
-        let image = NSApp?.applicationIconImage?.copy() as? NSImage ?? NSImage()
-        image.size = NSSize(width: 18, height: 18)
-        return image
-    }
-
     var body: some Scene {
         WindowGroup("omux", id: "workspace", for: UUID.self) { $id in
             WorkspaceWindowContent(windows: windows, id: id, delegate: delegate, updates: updates)
@@ -27,7 +21,9 @@ struct OmuxApp: App {
         MenuBarExtra {
             AccessMenu(network: delegate.network, windows: windows)
         } label: {
-            Image(nsImage: menuIcon).accessibilityLabel("Omux")
+            Image(systemName: "terminal")
+                .symbolRenderingMode(.monochrome)
+                .accessibilityLabel("Omux")
         }
         Settings {
             TabView {
@@ -43,6 +39,8 @@ private struct AccessMenu: View {
     let network: EmbeddedNetwork
     let windows: WorkspaceWindows
     @AppStorage(TailscaleSession.preference) private var automatic = false
+    @AppStorage(EmbeddedNetwork.followKey) private var follow = false
+    @Environment(\.openWindow) private var openWindow
 
     private func open(access: Bool) {
         let model = windows.active
@@ -53,24 +51,61 @@ private struct AccessMenu: View {
 
     var body: some View {
         let host = windows.services.mobileAccess
-        Text("Omux · " + (!host.enabled ? "Mobile access off" : host.isSuspended ? "Paused" : "Mobile access on"))
-        if host.enabled {
-            Text("\(host.clientCount) connected · \(host.devices.count) paired")
-            if let address = host.approvedAddress {
-                Text(MobileAccessView.isPrivateTunnelAddress(address) ? "Network · Tailscale" : "Network · Local")
+        let model = windows.active
+        Button { open(access: false) } label: {
+            Label("Open Omux", systemImage: "terminal")
+        }
+        Menu("Workspace", systemImage: "rectangle.split.2x1") {
+            Button("New Window") { openWindow(id: "workspace", value: windows.newWindow()) }
+            Button("New Workspace") { open(access: false); model.newWorkspace() }
+            Button("Open Folder…") { open(access: false); model.chooseFolder() }
+            Divider()
+            Button("New Terminal Tab") {
+                open(access: false)
+                model.addTab(.terminal, to: model.active.focusedPane, workspace: model.active)
+            }
+            Button("Split Right") {
+                open(access: false)
+                model.split(.right, pane: model.active.focusedPane, workspace: model.active)
+            }
+            Button("Split Down") {
+                open(access: false)
+                model.split(.down, pane: model.active.focusedPane, workspace: model.active)
             }
         }
+        Button("Agent Inbox…", systemImage: "tray") { open(access: false); model.showsAgentInbox = true }
+        Button("Search All Terminals…", systemImage: "magnifyingglass") {
+            open(access: false)
+            model.showCommandPalette(searchingTerminals: true)
+        }
         Divider()
-        Button("Open Omux") { open(access: false) }
-        Button("Mobile Access & Devices…") { open(access: true) }
-        Menu("Remote Access") {
+        Button {
+            open(access: true)
+        } label: {
+            Label(!host.enabled ? "Mobile Access Off…" : host.isSuspended ? "Mobile Access Paused…" :
+                  "Devices · \(host.clientCount) connected · \(host.devices.count) paired…", systemImage: "iphone")
+        }
+        let route = host.approvedAddress.map { address in
+            address == host.embeddedAddress ? "Built-in Tailscale" :
+                MobileAccessView.isPrivateTunnelAddress(address) ? "Tailscale" : "Local network"
+        } ?? (network.running ? "Built-in Tailscale" : "Remote Access")
+        Menu(route, systemImage: "network") {
+            Button("Mobile Access & Devices…") { open(access: true) }
+            if let address = host.approvedAddress {
+                Button("Copy Address · \(address)") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(address, forType: .string)
+                }
+            }
             if network.available {
+                Toggle("Built-in Tailscale while Omux is open", isOn: $follow)
+                    .disabled(automatic || (!follow && host.approvedAddress != nil))
                 if !network.status.isEmpty { Text(network.status) }
                 if network.running {
                     if let login = network.login {
                         Button("Sign in to Tailscale…") { NSWorkspace.shared.open(login) }
                     }
-                    Button("Stop Built-in Tailscale") { network.stop() }
+                    Button("Stop Built-in Tailscale") { follow = false; network.stop() }
                 } else if !host.enabled {
                     Button("Set Up Mobile Access…") { open(access: true) }
                 } else {
@@ -79,8 +114,10 @@ private struct AccessMenu: View {
                 }
                 Divider()
             }
-            Toggle("Connect Tailscale while Omux is open", isOn: $automatic).disabled(network.running)
-            Button("Open Tailscale") { NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications/Tailscale.app")) }
+            if FileManager.default.fileExists(atPath: "/Applications/Tailscale.app") || automatic {
+                Toggle("Connect installed Tailscale", isOn: $automatic).disabled(network.running || follow)
+                Button("Open Tailscale") { NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications/Tailscale.app")) }
+            }
             Button("Menu Bar Settings…") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") {
                     NSWorkspace.shared.open(url)
@@ -88,6 +125,8 @@ private struct AccessMenu: View {
             }
         }
         Divider()
+        Button("Keyboard Shortcuts…", systemImage: "keyboard") { open(access: false); model.showsKeyboardShortcuts = true }
+        SettingsLink()
         Button("Quit Omux") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }
@@ -98,6 +137,7 @@ private struct WorkspaceWindowContent: View {
     let delegate: AppDelegate
     let updates: DesktopUpdates
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(EmbeddedNetwork.followKey) private var follow = false
     @AppStorage(TailscaleSession.preference) private var connectTailscale = false
 
     var body: some View {
@@ -114,6 +154,7 @@ private struct WorkspaceWindowContent: View {
                 }
                 windows.start()
                 delegate.tailscale.update(enabled: connectTailscale)
+                if follow { delegate.network.follow(model.mobileAccess, automatic: true, installed: connectTailscale) }
                 NSApp.setActivationPolicy(.regular)
             }
             .task {
@@ -123,8 +164,12 @@ private struct WorkspaceWindowContent: View {
             }
             .onChange(of: model.account.identity?.id) { _, _ in windows.updateSharing() }
             .onChange(of: connectTailscale) { _, enabled in delegate.tailscale.update(enabled: enabled) }
+            .onChange(of: follow) { _, enabled in
+                delegate.network.follow(model.mobileAccess, automatic: enabled, installed: connectTailscale)
+            }
             .onChange(of: model.mobileAccess.enabled) { _, enabled in
                 if !enabled { delegate.network.stop() }
+                else if follow { delegate.network.follow(model.mobileAccess, automatic: true, installed: connectTailscale) }
                 windows.updateSharing()
             }
     }
@@ -347,16 +392,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var chordPrefix: (stroke: KeyboardShortcut, window: Int, deadline: TimeInterval)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .cursorUpdate, .mouseMoved]) { [weak self] event in
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
             let consumed = MainActor.assumeIsolated {
                 guard let self else { return false }
-                if event.type == .cursorUpdate || event.type == .mouseMoved {
-                    guard let content = event.window?.contentView,
-                          let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow),
-                          hit is ShellView || hit.superview is ShellView else { return false }
-                    NSCursor.arrow.set()
-                    return event.type == .cursorUpdate
-                }
                 self.trackShortcuts(event)
                 if self.consumeChord(event) { return true }
                 guard event.type == .keyDown, let window = NSApp.keyWindow, window.attachedSheet == nil,

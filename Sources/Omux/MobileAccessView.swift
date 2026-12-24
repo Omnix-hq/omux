@@ -9,7 +9,7 @@ struct MobileAccessModeGuide: View {
         VStack(alignment: .leading, spacing: 8) {
             mode("View Only", detail: "See terminal output without sending input or uploading files.")
             mode("Strict Mode", detail: "Approve each input or upload on this Mac. Turn off Current workspace only to pair in this mode.")
-            mode("Trusted Session", detail: "After pairing in Strict Mode, allow input for 15 minutes, 1 hour, or 8 hours. Uploads and permission prompts still need approval.")
+            mode("Trusted Session", detail: "Allow input for 15 minutes, 1 hour, or 8 hours. Turn on Codex approvals separately to review supported commands on your phone.")
         }
     }
 
@@ -46,6 +46,7 @@ struct MobileAccessView: View {
     let account: BrowserAccount
     let workspaceID: UUID
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(EmbeddedNetwork.followKey) private var follow = false
     @AppStorage(TailscaleSession.preference) private var connectTailscale = false
     @ViewState private var selectedAddress: String?
     @ViewState private var addresses: [String] = []
@@ -171,7 +172,7 @@ struct MobileAccessView: View {
                                         get: { host.approvalDevices.contains(device.id) },
                                         set: { host.setCodexApprovals($0, for: device.id) }
                                     ))
-                                    .help("Let this phone review and choose an option in a Codex terminal permission prompt.")
+                                    .help("During a Trusted Session, this phone can allow or deny supported Codex commands without another Mac prompt.")
                                 }
                             }
                             Spacer()
@@ -194,22 +195,28 @@ struct MobileAccessView: View {
             if let error = host.error {
                 Text(error).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if network.available && host.enabled {
+            if network.available {
+                Toggle("Built-in Tailscale while Omux is open", isOn: $follow)
+                    .disabled(connectTailscale || (!follow && host.approvedAddress != nil))
+                Text("Connects omux-mac on launch. Only Omux uses this private connection. Pairing still requires Mobile Access.")
+                    .font(.caption).foregroundStyle(.secondary)
                 if !network.status.isEmpty { Text(network.status).font(.caption) }
                 if network.running {
                     HStack {
                         if let login = network.login {
                             Link("Sign in to Tailscale…", destination: login)
                         }
-                        Button("Stop Built-in Tailscale") { network.stop() }
+                        Button("Stop Built-in Tailscale") { follow = false; network.stop() }
                     }
-                } else if !connectTailscale && host.approvedAddress == nil {
+                } else if host.enabled && !connectTailscale && host.approvedAddress == nil {
                     Button("Start Built-in Tailscale…") { network.start(host) }
                 }
             }
-            Toggle("Connect installed Tailscale while Omux is open", isOn: $connectTailscale)
-                .disabled(network.running)
-                .help("Omux disconnects Tailscale when it quits if Omux started the connection.")
+            if FileManager.default.fileExists(atPath: "/Applications/Tailscale.app") || connectTailscale {
+                Toggle("Connect installed Tailscale while Omux is open", isOn: $connectTailscale)
+                    .disabled(network.running || follow)
+                    .help("Omux disconnects Tailscale when it quits if Omux started the connection.")
+            }
             if !network.available && !addresses.contains(where: Self.isPrivateTunnelAddress) {
                 Link("Set Up Tailscale for Access Away from Home",
                      destination: URL(string: "https://tailscale.com/docs/install/mac")!)
@@ -250,7 +257,7 @@ struct MobileAccessView: View {
                 host.cancelTrust(request.authorization)
             }
         } message: { request in
-            Text("For \(request.duration.title), this phone can run commands as you in all terminals without asking each time. Uploads and permission prompts still need approval.")
+            Text("For \(request.duration.title), this phone can run commands as you in all terminals without asking each time. With Allow Codex approvals enabled, supported command decisions also go through on the phone. Uploads and other permission prompts still require Mac approval.")
         }
         .task {
             while !Task.isCancelled {
@@ -281,7 +288,7 @@ struct MobileAccessView: View {
 
     private func refreshAddresses() {
         addresses = Self.ipv4Addresses()
-        if let embedded = host.embeddedAddress { addresses.append(embedded) }
+        if let embedded = host.embeddedAddress { addresses.insert(embedded, at: 0) }
     }
 
     static func isPrivateTunnelAddress(_ address: String) -> Bool {

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title">
+  <title id="title">Three OSC 133 prompt starts in scrollback align with three marks on the right edge.</title>
+  <rect width="640" height="360" rx="22" fill="#192846"/>
+  <rect x="24" y="26" width="592" height="259" rx="13" fill="#0c1018" stroke="#465676"/>
+  <g font-family="Menlo,monospace" font-size="20" fill="#e3ebfa">
+    <text x="48" y="69"><tspan fill="#7de0bb">$</tspan> git branch --show-current</text>
+    <text x="48" y="99" fill="#9bb1ce">main</text>
+    <text x="48" y="147"><tspan fill="#7de0bb">$</tspan> npm test</text>
+    <text x="48" y="177" fill="#9bb1ce">3 passed in 0.8s</text>
+    <text x="48" y="226"><tspan fill="#7de0bb">$</tspan> git status --short</text>
+    <text x="48" y="256" fill="#9bb1ce"> M src/layout.css</text>
+  </g>
+  <path d="M585 62h14M585 140h14M585 219h14" stroke="#b9d2ef" stroke-width="5" stroke-linecap="round"/>
+  <path d="M199 140h351" stroke="#ffcd7a" stroke-width="2" stroke-dasharray="6 8"/>
+  <g stroke="#ffcd7a" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="590" cy="140" rx="31" ry="23" transform="rotate(-11 590 140)"/>
+    <path d="M453 319Q516 298 565 164M550 174L566 162L568 182"/>
+  </g>
+  <text x="64" y="331" font-family="system-ui,sans-serif" font-size="21" font-weight="600" fill="#ffda98">Click to jump back to the test run</text>
+</svg>

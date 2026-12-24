@@ -268,3 +268,8 @@ dialog button { margin:4px 6px 4px 0; }
 .work-rows > div > div { flex:1; min-width:130px; }
 .work-rows > div > div button { display:block; color:#81bcff; background:none; border:0; padding:0; white-space:normal; overflow-wrap:anywhere; text-align:left; }
 .work-rows small { color:#bbb; font-size:12px; }
+
+.command-review { width:min(460px,85vw); max-height:80vh; overflow:auto; }
+.command-review p, .command-review pre { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; line-height:1.5; }
+.command-review pre { background:#0003; padding:12px; border-radius:8px; }
+.command-review summary { cursor:pointer; font-weight:600; padding:6px 0; }

@@ -71,6 +71,27 @@ import Testing
         #expect(!screenWithHistory.lines.contains("OMUX_OLD_LINE"))
         #expect(screenWithHistory.scrollback?.contains("OMUX_OLD_LINE") == true)
         #expect(screenWithHistory.lines.contains("OMUX_CURRENT_LINE"))
+
+        fixture.shell.applyAppearance(fontSize: 13, scrollback: 2_000)
+        try await fixture.send(#"printf '\n'; i=0; while [ "$i" -lt 890 ]; do printf 'page %s\n' "$i"; i=$((i + 1)); done; printf 'END_OF_PAGES\n'"#,
+                               using: client, step: "Fill three pages")
+        _ = try await fixture.snapshot(from: client, step: "Wait for all pages") { $0 == "END_OF_PAGES" }
+        var page = try await client.screen(for: terminal.id, includeScrollback: true)
+        var rows = (page.scrollback ?? []) + page.lines
+        var seen = Set<UUID>()
+        while let cursor = page.historyCursor {
+            try #require(seen.insert(cursor).inserted && seen.count < 8)
+            page = try await client.screen(for: terminal.id, includeScrollback: true, historyBefore: cursor)
+            #expect(page.lines.isEmpty)
+            rows = (page.scrollback ?? []) + rows
+        }
+        #expect(seen.count >= 2)
+        let numbered = rows.filter { $0.hasPrefix("page ") }
+        #expect(numbered.count == 890)
+        #expect(numbered.enumerated().allSatisfy { $0.element == "page \($0.offset)" })
+        let missing = try await client.screen(for: terminal.id, includeScrollback: true, historyBefore: UUID())
+        #expect(missing.scrollback == [])
+        #expect(missing.historyCursor == nil)
     }
 
     @Test func reconnectPreservesTheSameRunningShell() async throws {

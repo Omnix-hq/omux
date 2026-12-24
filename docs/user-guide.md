@@ -50,6 +50,10 @@ Right-click a workspace and choose **Rename Workspace…** to give it a recogniz
 | Toggle the Files panel | ⇧⌘E |
 | Save the active file | ⌘S |
 
+Automatic workspace alerts appear when a terminal needs input or reports an error. Repeated updates for the same request stay quiet. When work resumes, the unread indicator clears and the history remains available. Completed tasks stay visible in the workspace. On Android, reconnecting refreshes unresolved alerts for that computer.
+
+Some programs ring the terminal bell when a command completes or a key has no effect. To include these background bells, enable **Also alert on background terminal bells** in Mac terminal settings or **Include background terminal bells** in the Windows or Linux notification panel. Explicit messages sent with `omuxctl notify` remain available on Mac.
+
 The Mac sidebar shows a bell and alert text beside a workspace that needs attention. Select the workspace or click inside its terminal to mark it read. Open Notifications to revisit the alert. Select a workspace in the Windows sidebar to switch to it. The active row is blue. Click **+** to open a new workspace and shell in the current folder, or use the adjacent menu to open a different folder. The arrows navigate your workspace history, and the bell shows terminal alerts.
 
 The macOS menu bar includes terminal alerts under **Notifications**, workspace navigation under **History**, and a keyboard shortcut reference under **Help**.
@@ -138,25 +142,59 @@ Each list keeps up to 200 recent paths from confirmed transfers. Upload saves to
 
 On Android, choose **Save and paste** to insert the saved Mac file path into the active terminal without pressing Enter. Check the path and add instructions before submitting to an agent that can read the file. Choose **Save only** to store the file without changing terminal input. The confirmation shows the final Mac path.
 
-To handle a supported Codex command permission request from your phone, enable **Allow Codex approvals** for the phone in **Mobile Access → Paired Phones** on the Mac. On Android, tap **Reply** in the notification. On iOS, open the request from **Notifications** in Omnix App. Review the summary and choose **Allow** or **Disallow**. You can also use **Up**, **Down**, **Return**, and **Esc** in the terminal to navigate eligible Codex prompts. Sign-in prompts and other agents’ permission prompts require the Mac.
+### Understand a command before you approve it
+
+On a desktop, choose **Explain** in the pane header when Codex requests permission. You can also select command text and choose **Explain**. For a recognized live prompt, the full visible request takes priority over a selection. On an authorized Android phone, tap **Review request**. Choose **Show command** to expand the selectable terminal text.
+
+For example, `git status && npm test` checks which files have changed and runs the project's test script if Git succeeds. The script may run other code. Omux uses local rules to describe familiar commands and warn about effects such as file deletion, a forced push or administrator access. Opening the explanation never runs the command. The explanation service uses no external API.
+
+Check the original prompt before deciding. Output may wrap or be shortened by the agent. Omux cannot reconstruct missing text, inspect the contents of a script, or predict shell expansions. Explanations can be incomplete. Return to the terminal to answer on desktop. Android uses the existing approval controls for recognized, current Codex prompts. A selected snippet cannot authorize anything.
+
+### Review Codex commands away from your computer
+
+Pair over local Wi-Fi or Tailscale while you have access to your computer. Choose Strict Mode for control. On Mac, enable **Allow Codex approvals** for this phone in **Mobile Access → Paired Phones** and start a **Trusted Session**. On Windows or Linux, start a trusted session and choose **Trust input and Codex command decisions**. Only trust your own phone. This grants terminal input across the authorized workspaces until trust ends.
+
+In Omnix on Android, open **Omux → Inbox**, choose the pending terminal and read the command. Tap **Review request**, then **Allow** or **Disallow**. Verify with a strong biometric or your secure Android screen lock. Omux locks again after five minutes without a protected action, when backgrounded or when the connection or grant changes. The computer rejects a changed or already answered prompt. On iOS, open the request from **Notifications**. Older clients, Strict Mode, uploads, sign-in and unsupported prompts can still require desktop review. Locking the computer ends trust.
+
+### Link an Omnix space to a project
+
+Sign in to the same Omnix account on both devices. Open **Omnix** in the desktop sidebar or **Review** on an Android workspace. Choose a super space, then a subspace if needed. In desktop Omux, **New Workspace with Omnix** also opens the picker for a new project. **Tasks**, **Decisions**, **Initiatives** and synced **GitHub** issues use the selected space. The standalone GitHub button still follows the local repository.
+
+Choose **Link here** on desktop or **Link to this project** on Android to track a task or synced issue across devices. This leaves the provider’s assignee unchanged. Share a link with a teammate who already has access. Changing or disconnecting a space removes its project assignments. Free accounts can link two super spaces at a time, including any of their subspaces. Disconnect unused projects to free a slot. Before the new Omnix service is available, the picker supports browsing only.
+
+[Get the Android app on GitHub](https://github.com/bibek200620/Omnix-App/releases/latest).
 
 Update both apps and pair again when moving from the previous pairing protocol.
 
 ### Access away from home
 
-Open the Omux menu bar icon for Mobile Access, paired device counts, remote connection controls and Quit. Local network addresses appear first. Choose the network before creating a QR code. To change networks, turn Mobile Access off and pair again.
+Click the Omux terminal symbol in the Mac menu bar to check paired and connected device counts. The same menu opens the Agent Inbox, terminal search, workspace actions and remote connection controls. Choose the network before creating a QR code.
 
-Build the optional Mac integration with `OMUX_EMBEDDED=1 ./scripts/build-app.sh` using Go 1.27.5. In **Mobile Access**, enable access, leave the installed Tailscale toggle off and choose **Start Built-in Tailscale**. Sign in when prompted and select **Built-in Tailscale** in the network picker. The helper registers a separate private device named `omux-mac` and keeps its identity in `~/Library/Application Support/Omux/network`. Only Omux pairing and device listeners use it. Turning off Mobile Access or quitting Omux stops the helper. A separate Mac VPN remains under your control. Your remote phone still needs access to the same Tailscale network.
+#### App-only Tailscale
 
-On an ARM64 Android build with the optional helper, open **Omux → Account → Remote access → Connect built-in Tailscale**. Confirm, sign in to the same private network as the Mac and wait for Connected. Pair using the numeric Tailscale address in the Mac QR code. This registers `omux-phone` and keeps its identity in app storage excluded from backup. It carries Omux traffic without changing Android’s VPN. Use **Disconnect built-in Tailscale** to stop it. Leaving Omux for Omnix or signing out also stops it. Switching to the browser for sign-in keeps it running. Starting again can reuse the device identity. Remove the device in Tailscale to revoke it. Existing system VPNs and their indicators remain under your control.
+The optional helper registers a private device for Omux and carries only Omux traffic. It does not control your installed VPN or add another system VPN icon. Sign in to the same private network on both devices. Device identities remain registered until you remove them in Tailscale.
+
+1. On Mac, open the terminal symbol in the menu bar. Under **Remote Access** (or the current network name), turn on **Built-in Tailscale while Omux is open**. Sign in when prompted. Open **Mobile Access & Devices**, enable sharing, select **Built-in Tailscale** and create the invitation. Automatic connection does not authorize a phone.
+2. In the ARM64 Omnix Android app, open **Omux → Account → Remote access** and turn on **Built-in Tailscale while Omnix is open**. Complete sign-in and pair using the numeric address in the Mac QR. Tap the workspace and choose a pane.
+3. Quit Omux or close its last window to stop the Mac helper. On Android, the connection stays up across Omnix screens and closes shortly after the app goes into the background. Returning starts it again. External browser sign-in has a two-minute grace period. Stop automatic access from the same switch.
+
+If a system Tailscale route is already active on the Mac, select that address. Android skips automatic startup when it detects an existing VPN. An unrelated VPN may not reach the Mac. Use the manual built-in connection if needed. To change a paired Mac route, turn Mobile Access off and pair again. This revokes existing access.
+
+For local Mac builds, use `OMUX_EMBEDDED=1 ./scripts/build-app.sh` with Go 1.27.5. The helper stores its identity as `omux-mac` in `~/Library/Application Support/Omux/network`. The Android helper uses `omux-phone` and app storage excluded from backups. The standalone Android companion has a manual **Connect built-in Tailscale** option.
+
+#### Installed Tailscale
 
 For the installed app option, set up and authorize Tailscale on both devices. Select the Mac’s Tailscale address before creating the invitation. Keep the Mac awake and unlocked, with Omux running and Mobile Access enabled. [Connect to devices with Tailscale](https://tailscale.com/docs/how-to/connect-to-devices)
 
 - **Mac:** In **Mobile Access**, enable **Connect installed Tailscale while Omux is open**. Omux uses the installed Tailscale app and disconnects on quit if it started the connection.
-- On Android, **Connect Tailscale for remote Macs** is optional. Omux requests a connection from the configured Tailscale app only when trying a Tailscale address and no active VPN is detected. Opening Omnix or pairing over local Wi-Fi leaves the VPN alone. Android shows VPN status. Disconnect in Tailscale when finished.
+- On Android, **Connect Tailscale for remote Macs** is optional. Omux requests a connection from the configured Tailscale app only when trying a Tailscale address and no active VPN is detected. This installed-app option is separate from the app-only switch. Android shows VPN status. Disconnect in Tailscale when finished.
 - **iPhone:** In Apple's Shortcuts app, create an **App** automation for Omnix. Run Tailscale **Connect** on **Is Opened** and choose **Run Immediately**. If you previously set up a **Disconnect** automation on **Is Closed**, disable it to keep the VPN available to your other apps. [Tailscale Shortcuts actions](https://tailscale.com/docs/features/mac-ios-shortcuts/#tailnet-management)
 
 Disconnecting Tailscale can interrupt other apps using the same VPN. Always-on VPN and VPN On Demand have their own operating-system settings.
+
+### Read and copy on Android
+
+Tap the workspace title in the terminal to copy the folder path. Use the pane icon to switch terminals without returning to the list. Drag sideways to pan across wide columns. Enable **Wrap long lines** in the dots menu to fit the phone. Use two fingers to scroll vertically at double speed. On a current Mac host, drag to the top again or choose **Earlier output** to fetch the preceding page. The Mac retains 5,000 lines by default, configurable under **Settings → Terminal**. Already discarded lines and alternate-screen history are unavailable. Scrolling away from the live edge or selecting text holds the display while output arrives. Tap **↓** to clear the selection and resume, or use **Copy output** to copy the whole displayed frame as plain text.
 
 ### Phone previews
 

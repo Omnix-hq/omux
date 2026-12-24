@@ -65,8 +65,13 @@ function terminalSessions(owner, {
       try {
         const selected = distribution ? await wsl.shell(distribution, folder, controller.signal) : shell(profile);
         if (live.get(id) !== entry) return null;
+        const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'omux' };
+        if (process.env.CODEX_CI === '1' && (process.env.TERM === 'dumb' || process.env.TERM_PROGRAM === 'omux')) {
+          delete env.CODEX_CI;
+          if (env.NO_COLOR === '1') delete env.NO_COLOR;
+        }
         const term = spawn(selected.file, selected.args, {
-          name: 'xterm-256color', cwd, cols: entry.cols, rows: entry.rows, env: { ...process.env, TERM: 'xterm-256color' },
+          name: 'xterm-256color', cwd, cols: entry.cols, rows: entry.rows, env,
           useConpty: true, useConptyDll: true
         });
         entry.process = term;

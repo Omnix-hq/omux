@@ -111,6 +111,12 @@
     }
     updateStatuses();
   }
+  const bells = byId('terminal-bells');
+  // A restricted storage context should still allow a per-window choice.
+  try { bells.checked = window.localStorage?.getItem('omux.terminalBells') === 'true'; } catch {}
+  bells.onchange = () => {
+    try { window.localStorage?.setItem('omux.terminalBells',String(bells.checked)); } catch {}
+  };
   function notifications() {
     const dialog = byId('notifications');
     const list = byId('notification-list');
@@ -303,6 +309,7 @@
     label.append(activity,path);
   }
 
+  window.addEventListener('omux-link-account',()=>showWork('Tasks'));
   function showWork(kind) {
     if (!workspace || document.querySelector('dialog[open]')) return;
     if (!byId('local-preview').hidden) byId('close-preview').click();
@@ -311,6 +318,13 @@
     const dialog=make('dialog'), heading=make('div'), title=make('strong'), controls=make('div');
     const scope=make('select'), query=make('input'), list=make('div'), notice=make('div'), filters=make('div');
     let rows=[], visible=[], generation=0, mine=false, page=0;
+    let spaces=[], linked, links=[], linkedOnly=false, saving=false, previewOnly=false;
+    const child=make('select'), manage=make('select');
+    child.setAttribute('aria-label','Subspace');
+    manage.setAttribute('aria-label','Manage project links');
+    const linkedFilter=button('Linked here',()=>{linkedOnly=!linkedOnly;renderRows();});
+    const options=make('div');
+    if(!github) options.append(child,manage,linkedFilter);
     dialog.className='work-list';
     title.textContent=github?'GitHub issues':'Omnix';
     dialog.setAttribute('aria-label',title.textContent);
@@ -338,29 +352,91 @@
     const footer=make('div');
     footer.append(share,stop,more);
     if(github)for(const name of ['all','open','closed'])scope.add(new Option(name,name));
-    else for(const name of ['Tasks','Decisions','Initiatives']){
-      filters.append(button(name,()=>{kind=name;query.value='';mine=false;load();}));
+    else for(const name of ['Tasks','GitHub','Decisions','Initiatives']){
+      filters.append(button(name,()=>{kind=name;query.value='';mine=linkedOnly=false;load();}));
     }
-    scope.onchange=()=>load();
+    scope.onchange=()=>github ? load() : connect(scope.value);
+    child.onchange=()=>connect(child.value);
+    manage.onchange=()=>{
+      const saved=links.find(l=>l.project===manage.value);
+      if(saved && confirm('Disconnect this project and remove its task and issue links on all devices?'))
+        change({projectID:saved.project,previous:saved.space,id:null});
+      manage.value='';
+    };
+    function connect(id) {
+      if (!id || id===linked?.space) return;
+      if (previewOnly) {
+        linked={space:id};
+        displaySpaces();
+        load();
+        return;
+      }
+      if (linked && (linked.Tasks.length||linked.GitHub.length) &&
+          !confirm('Switching space removes previous task and issue links across your devices. Continue?')) {
+        displaySpaces(); return;
+      }
+      change({projectID:tab.id,previous:linked?.space,id});
+    }
+    async function change(change) {
+      if(saving) return;
+      saving=true;
+      const version=++generation;
+      controls.inert=options.inert=filters.inert=list.inert=footer.inert=true;
+      try {
+        await api.phone('work',{kind:'Link',...change});
+        if(version===generation) await load(false,true);
+      } catch(e) {
+        if(version===generation){ displaySpaces();notice.textContent=e.message; }
+      } finally {
+        saving=false;
+        controls.inert=options.inert=filters.inert=list.inert=footer.inert=false;
+      }
+    }
+    function displaySpaces(){
+      const selected=spaces.find(o=>o.id===linked?.space);
+      const root=selected?.parent || selected?.id;
+      scope.replaceChildren(new Option('Choose super space',''));
+      for(const o of spaces.filter(o=>!o.parent))scope.add(new Option(o.name,o.id,false,o.id===root));
+      scope.options[0].disabled=true;
+      child.replaceChildren(new Option('Use super space',root || ''));
+      if(root)for(const o of spaces.filter(o=>o.parent===root))child.add(new Option(o.name,o.id,false,o.id===selected.id));
+      child.hidden=child.length<2;
+      manage.replaceChildren(new Option('Disconnect a project…',''));
+      for(const l of links){
+        const space=spaces.find(o=>o.id===l.space)?.name || 'Unavailable';
+        manage.add(new Option(space+' · '+(titles().get(l.project)||l.project.slice(0,8)),l.project));
+      }
+      manage.hidden=!links.length;
+    }
     controls.append(scope,query,assigned,button('Refresh',()=>load(false,true)));
-    dialog.append(heading,filters,controls,notice,list,footer);
+    dialog.append(heading,filters,controls,options,notice,list,footer);
     document.body.append(dialog);
     dialog.showModal();
     load(false,true);
 
     function detail(r){return [r.status,r.mine?'You':r.owner].filter(Boolean).join(' · ');}
     function renderRows(){
-      visible=rows.filter(r=>(!mine||r.mine) && r.title.toLowerCase().includes(query.value.toLowerCase()));
+      const assignable=!previewOnly && !github && ['Tasks','GitHub'].includes(kind) && !!linked;
+      linkedFilter.hidden=!assignable;
+      linkedFilter.setAttribute('aria-pressed',String(linkedOnly));
+      visible=rows.filter(r=>(!assignable||!linkedOnly||linked[kind].includes(r.id)) && (!mine||r.mine) && r.title.toLowerCase().includes(query.value.toLowerCase()));
       assigned.setAttribute('aria-pressed',String(mine));
       share.disabled=!visible.length;
       notice.textContent=visible.length+' of '+rows.length+' items';
       list.replaceChildren();
       for(const item of visible){
         const row=make('div'), info=make('div'), meta=make('small');
-        const open=button(item.title,()=>api.phone('open-work',{kind,id:item.id}).catch(report));
+        const open=button(item.title,()=>api.phone('open-work',{kind,id:kind==='GitHub'?item.url:item.id}).catch(report));
         meta.textContent=detail(item);
         info.append(open,meta);
         row.append(info);
+        if(assignable){
+          const assigned=linked[kind].includes(item.id);
+          row.append(button(assigned?'Unlink':'Link here',()=>change({
+            projectID:tab.id,previous:linked.space,id:linked.space,item:item.id,source:kind,assigned:!assigned
+          })));
+        }
+        row.append(button('Copy link',()=>api.workspace.copy(item.url).catch(report)));
         if(github||kind==='Tasks')row.append(button('Workspace…',async()=>{
           try {
             const folder=await api.workspace.choose();
@@ -380,23 +456,27 @@
       more.hidden=true;
       notice.textContent='Loading…';
       try{
-        if(!github && (refresh||!scope.value)){
-          const options=await api.phone('work',{kind:'Workspaces'});
+        if(!github && (refresh||!linked)){
+          const directory=await api.phone('work',{kind:'Workspaces'});
+          const records=await api.phone('work',{kind:'Links'});
           if(id!==generation)return;
-          const previous=scope.value;
-          scope.replaceChildren();
-          const index=new Map(options.map(o=>[o.id,o]));
-          for(const option of options){
-            const seen=new Set(), names=[];
-            for(let o=option;o&&!seen.has(o.id);o=index.get(o.parent)){
-              seen.add(o.id);names.unshift(o.name);
-            }
-            scope.add(new Option(names.join(' / '),option.id,false,option.id===previous));
-          }
-          if(!scope.value){notice.textContent='No accessible workspaces.';return;}
+          spaces=directory;
+          previewOnly=records===null;
+          links=records ?? [];
+          linked=previewOnly ? (linked && {space:linked.space}) : links.find(l=>l.project===tab.id);
+          title.textContent=previewOnly?'Omnix · Browse only until server update':'Omnix';
+          displaySpaces();
+        }
+        if(!github && linked?.active===false) {
+          notice.textContent='Space unavailable. Check membership or disconnect a project.';
+          return;
+        }
+        if(!github && !spaces.some(o=>o.id===linked?.space)){
+          notice.textContent=spaces.length?'Choose a super space to link this project.':'No accessible spaces.';
+          return;
         }
         const result=github ? await api.workspace.issues(tab.folder||workspace.folder,scope.value,page+1)
-          : {items:await api.phone('work',{kind,id:scope.value})};
+          : {items:await api.phone('work',{kind,id:linked.space})};
         if(id!==generation)return;
         page++;
         rows=[...new Map([...rows,...result.items].map(r=>[r.id,r])).values()];
@@ -526,6 +606,11 @@
       if(changesOnly===true){palette.close();return reviewDiff(false);}
       if(tab.workLink)add('Copy linked work URL',()=>api.workspace.copy(tab.workLink));
       add('Omnix · Tasks',()=>showWork('Tasks'));
+      add('New workspace with Omnix…',()=>{
+        if(byId('new-tab').disabled)return;
+        appendTab(activeTab().folder);
+        showWork('Tasks');
+      });
       add('GitHub · Issues',()=>showWork('GitHub'));
       add('Git · Review unstaged changes',()=>reviewDiff(false));
       add('Git · Review staged changes',()=>reviewDiff(true));
@@ -661,6 +746,7 @@
   function terminalExited(pane, id, code) {
     sessions.delete(id);
     pane.session = null;
+    pane.clearRequest();
     paneStatus(pane, 'exited', code === -1 ? 'Terminal helper disconnected. Use Restart Shell to reconnect.' : `Shell exited (${code})`);
   }
   api.terminal.onExit((id, code) => {
@@ -712,6 +798,7 @@
     function release() {
       if (!selecting) return;
       selecting = false;
+      window.removeEventListener('mouseup', release);
       snapshot = terminal.getSelection();
       if (queued.length) terminal.write(queued.join(''));
       queued = [];
@@ -726,22 +813,35 @@
       if (event.button !== 0) return;
       snapshot = '';
       selecting = true;
-      window.addEventListener('pointerup', release, { once: true });
+      // xterm finishes its selection on mouseup, after pointerup.
+      window.addEventListener('mouseup', release, { once: true });
     });
     view.addEventListener('pointercancel', release);
+    view.addEventListener('pointerup', event => {
+      // Touch and pen gestures may not synthesize mouseup.
+      if (event.pointerType !== 'mouse') release();
+    });
+    view.addEventListener('copy', event => {
+      if (!snapshot || !event.clipboardData || !terminal.getSelection()) return;
+      event.clipboardData.setData('text/plain', snapshot);
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
     window.addEventListener('blur', release);
     pane.release = () => {
-      window.removeEventListener('pointerup', release);
+      window.removeEventListener('mouseup', release);
       window.removeEventListener('blur', release);
     };
     terminal.attachCustomKeyEventHandler(event => {
       const copy = event.ctrlKey && !event.altKey && event.key.toLowerCase() === 'c';
-      const text = snapshot || terminal.getSelection();
+      const text = copy ? (snapshot || terminal.getSelection()) : '';
       if (copy && text) {
         if (event.type === 'keydown') {
           event.preventDefault();
           api.workspace.copy(text).catch(report);
-          snapshot = '';
+          // If a redraw already removed the highlight, consume the saved
+          // selection once. The next Ctrl+C must reach the running program.
+          if (!terminal.getSelection()) snapshot = '';
         }
         return false;
       }
@@ -766,7 +866,59 @@
       terminal.focus();
     });
     pane.usePowerShell.hidden = true;
-    header.append(title, paneMessage, pane.retry, pane.usePowerShell, close);
+    const state = codexStatus();
+    const screen = () => {
+      const buffer = terminal.buffer.active;
+      return Array.from({length:terminal.rows}, (_,index) =>
+        buffer.getLine(buffer.baseY + index)?.translateToString(true) ?? '');
+    };
+    let review;
+    const explain = button('Explain', async () => {
+      if (explain.hidden || review) return;
+      const request = state.snapshot().attentionID;
+      const lines = state.snapshot().codexAction === 'permission' ? screen() : null;
+      const selection = terminal.getSelection();
+      const prompt = await api.workspace.explain(lines,selection.length <= 65536 ? selection : '').catch(report);
+      const changed = () => request !== state.snapshot().attentionID || (lines && !prompt?.selected && lines.join('\n') !== screen().join('\n'));
+      if (changed() || !element.isConnected || review) return;
+      const dialog = document.createElement('dialog');
+      review = dialog;
+      dialog.className = 'command-review';
+      dialog.setAttribute('aria-label','Command review');
+      const heading = document.createElement('h2');
+      heading.textContent = prompt?.selected ? 'Selected text' : 'Command review';
+      const body = document.createElement('p');
+      body.textContent = prompt?.summary ?? 'Return to the latest output or select command text up to 64 KB.';
+      dialog.append(heading,body);
+      if (prompt) {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Show command';
+        const code = document.createElement('pre');
+        code.textContent = prompt.command;
+        details.append(summary,code);
+        const note = document.createElement('p');
+        note.textContent = prompt.selected ? 'Only the selected text is explained. Check the entire prompt before deciding.'
+          : 'Based on visible text. Check the original prompt before deciding.';
+        dialog.append(details,note);
+      }
+      dialog.append(button('Return to prompt', () => dialog.close()));
+      document.body.append(dialog);
+      const check = terminal.onWriteParsed(() => { if (changed()) dialog.close(); });
+      dialog.onclose = () => {
+        check.dispose();
+        dialog.remove();
+        review = undefined;
+        if (element.isConnected) terminal.focus();
+      };
+      dialog.showModal();
+    });
+    const updateExplain = () => {
+      explain.hidden = state.snapshot().codexAction !== 'permission' && !terminal.hasSelection();
+    };
+    terminal.onSelectionChange(updateExplain);
+    updateExplain();
+    header.append(title, paneMessage, pane.retry, pane.usePowerShell, explain, close);
     element.append(header, view);
     function selectFromPane(event) {
       if (!close.contains(event.target)) selectPane(model.id);
@@ -778,14 +930,39 @@
       const tab = owner();
       if (tab && tab === activeTab()) acknowledgeWorkspace(tab);
     };
-    terminal.onBell(() => {
+    function notify(text) {
       const tab = owner();
-      if (!tab) return;
+      if (!tab || pane.replaying) return;
       pane.attention = true;
-      alerts.unshift({id:tab.id, name:titles().get(tab.id), text:pane.title.textContent + ' rang the bell',
-        time:new Date().toLocaleTimeString()});
+      alerts.unshift({id:tab.id, name:titles().get(tab.id), text, time:new Date().toLocaleTimeString()});
       alerts.length = Math.min(alerts.length, 100);
       updateStatuses();
+    }
+    function updateRequest(kind,value) {
+      const last = state.snapshot().attentionID;
+      state.update(kind,value);
+      const next = state.snapshot();
+      updateExplain();
+      if (last === next.attentionID) return;
+      review?.close();
+      if (!next.attentionID) {
+        pane.attention = false;
+        updateStatuses();
+      } else {
+        notify(({permission:'Codex is waiting for permission', question:'Codex has a question',
+          auth:'Codex needs you to sign in'})[next.codexAction] ?? 'Codex reported an error');
+      }
+    }
+    pane.clearRequest = () => updateRequest('status','state=clear');
+    terminal.parser.registerOscHandler(7501, value => {
+      if (value.length <= 120) updateRequest('status',value);
+      return true;
+    });
+    terminal.onTitleChange(value => updateRequest('title',value.slice(0,120)));
+    terminal.onBell(() => {
+      if (!bells.checked || pane.attention || state.snapshot().attentionID ||
+          (document.hasFocus() && element.contains(document.activeElement))) return;
+      notify(pane.title.textContent + ' rang the bell');
     });
     element.addEventListener('pointerdown',acknowledge);
     terminal.onData(value => {
@@ -809,6 +986,7 @@
       sessions.delete(pane.session);
       api.terminal.close(pane.session).catch(report);
     }
+    pane.clearRequest();
     pane.observer.disconnect();
     pane.release();
     pane.terminal.dispose();

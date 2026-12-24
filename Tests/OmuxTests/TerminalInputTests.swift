@@ -192,7 +192,9 @@ private func drainMainQueue() async {
 @MainActor
 @Test func restoredTerminalQueriesDoNotReachTheLiveShell() {
     let terminal = ShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 400))
-    let cursorQuery = Array("\u{1b}[6n".utf8)
+    var bells = 0
+    terminal.onBell = { bells += 1 }
+    let cursorQuery = Array("\u{7}\u{1b}[6n".utf8)
     var responses = 0
     terminal.externalInput = { _ in responses += 1 }
     terminal.replay = TerminalReplay(columns: nil, rows: nil)
@@ -202,8 +204,10 @@ private func drainMainQueue() async {
     #expect(terminal.replay != nil)
     terminal.dataReceived(slice: header[4...])
     #expect(responses == 0)
+    #expect(bells == 0)
     terminal.dataReceived(slice: cursorQuery[...])
     #expect(responses == 1)
+    #expect(bells == 1)
 }
 
 @MainActor
@@ -253,4 +257,70 @@ private func drainMainQueue() async {
     #expect(restored.parts[1].size?.rows == 40)
     #expect(Array(restored.parts[1].bytes) == afterResize)
     #expect(Array(restored.live) == liveBytes)
+}
+
+@MainActor
+@Test func coalescedShellDragCopiesFromPressAndSurvivesRedraw() throws {
+    let view = ShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 400))
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    view.feed(text: "first word and more text")
+    func mouse(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(with: type, location: .init(x: x, y: 392), modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    for (from, to) in [(CGFloat(2), CGFloat(110)), (110, 2)] {
+        view.mouseDown(with: try mouse(.leftMouseDown, from))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, to))
+        view.mouseUp(with: try mouse(.leftMouseUp, to))
+        view.copySelection(to: board)
+        #expect(board.string(forType: .string)?.hasPrefix("first word") == true)
+    }
+    let before = board.string(forType: .string)
+    view.dataReceived(slice: Array("\rchanged on redraw".utf8)[...])
+    view.copySelection(to: board)
+    #expect(board.string(forType: .string) == before)
+    view.mouseDown(with: try mouse(.leftMouseDown, 4))
+    view.mouseUp(with: try mouse(.leftMouseUp, 4))
+    let revision = board.changeCount
+    view.copySelection(to: board)
+    #expect(board.changeCount == revision)
+}
+
+@MainActor
+@Test func interactiveShellRestoresColorAfterAutomationLaunch() {
+    let environment = TerminalSession.interactiveEnvironment(["TERM": "dumb", "CODEX_CI": "1", "NO_COLOR": "1"])
+    #expect(environment["TERM"] == "xterm-256color")
+    #expect(environment["COLORTERM"] == "truecolor")
+    #expect(environment["NO_COLOR"] == nil)
+    #expect(environment["CODEX_CI"] == nil)
+    #expect(TerminalSession.interactiveEnvironment(["NO_COLOR": "1"])["NO_COLOR"] == "1")
+    let view = ShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 400))
+    view.feed(text: "\u{1b}[38;2;12;140;235mblue\u{1b}[0m")
+    let appearance = TerminalScreenColors.capture(view, profile: TerminalProfile())
+    #expect(appearance?.runs.first?.foreground == 0x0c8ceb)
+}
+
+@MainActor
+@Test func paneResizeAppliesOnlySettledGridAndKeepsWrappedOutput() async throws {
+    let host = NativeSurface.Host(frame: NSRect(x: 0, y: 0, width: 720, height: 432))
+    let shell = ShellView(frame: host.bounds)
+    host.install(shell)
+    host.layoutSubtreeIfNeeded()
+    let start = shell.getTerminal().cols
+    let sample = "begin-" + String(repeating: "0123456789", count: 14) + "-end"
+    shell.feed(text: sample + "\r\nready")
+    for width in [460, 180, 32, 510] {
+        host.setFrameSize(.init(width: width, height: 432))
+        host.needsLayout = true
+        host.layoutSubtreeIfNeeded()
+        #expect(shell.getTerminal().cols == start)
+    }
+    for _ in 0..<50 where shell.frame.size != host.bounds.size {
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    #expect(shell.frame.size == host.bounds.size)
+    #expect(shell.getTerminal().cols < start)
+    shell.selectAll()
+    #expect(shell.getSelection()?.contains(sample) == true)
 }

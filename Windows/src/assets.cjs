@@ -8,6 +8,7 @@ const resources = new Map([
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/mobile.js', ['mobile.js', 'text/javascript; charset=utf-8']],
   ['/qrcode.js', ['qrcode.js', 'text/javascript; charset=utf-8']],
+  ['/codex-status.js', ['codex-status.js', 'text/javascript; charset=utf-8']],
   ['/renderer.js', ['renderer.js', 'text/javascript; charset=utf-8']],
   ['/terminal-replay.js', ['terminal-replay.js', 'text/javascript; charset=utf-8']],
   ['/local-preview.js', ['local-preview.js', 'text/javascript; charset=utf-8']],

@@ -53,19 +53,56 @@ function account(userData, safeStorage, shell, project, http = fetch) {
   return {
     authorized: () => !!session?.access && session.expires > Date.now() && !issue,
     state: () => ({ name:session?.name, issue, waiting:!!busy || !!pending && pending.until > Date.now() }),
-    async work({kind,id}) {
+    async work({kind,id,projectID,previous,item,assigned,source}) {
       await maintain();
       const owner = session;
       if (!owner?.access || owner.expires <= Date.now() || issue) throw Error('Sign in through Account first.');
       const spaces = kind === 'Workspaces';
-      const suffix = spaces ? '' : '/' + id + '/' + workPath(kind,id);
-      const res = await http('https://api.omni-x.co.in/workspaces'+suffix, {
+      const links = kind === 'Links', update = kind === 'Link', github = kind === 'GitHub';
+      let resource = '/workspaces', body;
+      if (links || update) {
+        resource = '/omux/links';
+        if (update) {
+          const valid = value => typeof value === 'string' && uuid.test(value);
+          if (!valid(projectID) || (id !== null && !valid(id)) || (previous != null && !valid(previous)))
+            throw Error('Select an Omux project and an Omnix space.');
+          resource += '/' + projectID;
+          const change = {workspace_id:id,previous_id:previous ?? null};
+          if (item !== undefined) {
+            if (!valid(item) || !id || previous !== id || !['Tasks','GitHub'].includes(source) || typeof assigned !== 'boolean')
+              throw Error('Select a task or issue from the linked space.');
+            Object.assign(change,{kind:source,item_id:item,assigned});
+          }
+          body = JSON.stringify(change);
+        }
+      } else if (github) {
+        if (typeof id !== 'string' || !uuid.test(id)) throw Error('Select an Omnix space.');
+        resource = '/integrations/github/issues?workspace_id=' + id;
+      } else if (!spaces) resource += '/' + id + '/' + workPath(kind,id);
+      const res = await http('https://api.omni-x.co.in'+resource, {
         redirect:'error',signal:AbortSignal.timeout(15000),cache:'no-store',
-        headers:{Authorization:'Bearer '+owner.access}
+        ...(body ? {method:'POST',body} : {}),
+        headers:{Authorization:'Bearer '+owner.access,...(body ? {'Content-Type':'application/json'} : {})}
       });
+      if (owner !== session) throw Error('Account changed. Refresh Omnix.');
+      if (links && res.status===404) return null;
+      if (update && res.status===403) throw Error('Free accounts can link two super spaces. Disconnect one or upgrade.');
+      if (update && res.status===409) throw Error('Project changed or full. Refresh before retrying.');
       if (!res.ok) throw Error('Unable to read Omnix. Check your account and retry.');
       const rows = await res.json();
-      if(owner!==session || !Array.isArray(rows))throw Error('Refresh Omnix.');
+      if (owner!==session) throw Error('Refresh Omnix.');
+      if (update) {
+        if (id && (rows?.project_id!==projectID || rows?.workspace_id!==id)) throw Error('Refresh Omnix.');
+        return true;
+      }
+      if (!Array.isArray(rows)) throw Error('Refresh Omnix.');
+      if (links) return rows.filter(r=>uuid.test(r.project_id) && uuid.test(r.workspace_id)).map(r=>({
+        project:r.project_id, space:r.workspace_id, active:r.active===true, Tasks:r.task_ids.filter(x=>uuid.test(x)), GitHub:r.issue_ids.filter(x=>uuid.test(x))
+      }));
+      if (github) return rows.filter(r=>uuid.test(r.id) && r.workspace_id===id &&
+        /^[a-z0-9-]+\/[\w.-]+$/i.test(r.repository_full_name) && Number.isSafeInteger(r.issue_number) && r.issue_number>0)
+        .map(r=>({id:r.id,title:r.title,status:r.state,owner:r.repository_full_name,
+          url:workLink({kind,id:'https://github.com/'+r.repository_full_name+'/issues/'+r.issue_number})}));
       return rows.filter(r=>uuid.test(r.id) && (spaces || r.workspace_id===id)).map(r=>spaces ?
         {id:r.id,name:r.name,parent:r.parent_workspace_id} :
         {id:r.id,title:r.title,status:r.status,owner:r.owner_name,mine:!!owner.user && r.owner_user_id===owner.user,

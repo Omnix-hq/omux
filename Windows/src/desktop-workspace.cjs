@@ -25,6 +25,7 @@ function attachWorkspace({ ipcMain, dialog, window, userData, preview, phoneHost
   stop.hasLive = terminals.hasLive;
   let needsProjectLocation = workspace.folder !== null && !isDirectory(workspace.folder);
   let choosingFolder = false;
+  let switchingProject = false;
   let stopping = false;
   stop.canDetach = !!sessionRuntime;
   function stop(detach = false) {
@@ -45,6 +46,13 @@ function attachWorkspace({ ipcMain, dialog, window, userData, preview, phoneHost
     return folder || workspace.folder;
   }
   const handlers = {
+    'workspace:explain': (lines, selection) => {
+      const {explainPrompt, explain} = require('./mobile-review.cjs');
+      const prompt = explainPrompt(lines);
+      if (prompt) return {summary:prompt.summary, command:prompt.command};
+      if (typeof selection === 'string' && selection.trim() && Buffer.byteLength(selection) <= 65536)
+        return {summary:explain(selection), command:selection, selected:true};
+    },
     'workspace:choose': async () => {
       if (choosingFolder || stopping) return null;
       choosingFolder = true;
@@ -132,6 +140,10 @@ function attachWorkspace({ ipcMain, dialog, window, userData, preview, phoneHost
           if (choice.response !== 1 || stopping || owner.isDestroyed()) return null;
           if (!isDirectory(folder)) throw new Error(unavailableFolder);
         }
+        switchingProject = true;
+        await terminals.closeAll();
+        if (stopping || owner.isDestroyed()) return null;
+        if (!isDirectory(folder)) throw new Error(unavailableFolder);
         const next = needsProjectLocation ? {
           ...workspace,
           folder,
@@ -140,17 +152,18 @@ function attachWorkspace({ ipcMain, dialog, window, userData, preview, phoneHost
         workspace = saveWorkspace(file, next);
         if (workspace.tabs.some(tab => tab.folder === folder)) permitted.add(folder);
         phone?.reset();
-        terminals.closeAll();
         needsProjectLocation = false;
         recovery = null;
         return workspace;
       } finally {
+        switchingProject = false;
         choosingFolder = false;
       }
     },
     'terminal:wsl-profiles': () => stopping ? [] : terminals.wslProfiles(),
     'terminal:start': request => {
       if (stopping) throw new Error('The workspace is closing.');
+      if (switchingProject) throw new Error('A project switch is in progress. Try again when it finishes.');
       return terminals.start(request, checked(request?.folder)).then(shell => {
         if (shell?.history) phone?.observeOutput(request.id, shell.history);
         return shell;

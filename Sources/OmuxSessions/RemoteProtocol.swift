@@ -81,6 +81,7 @@ struct RemoteRequest: Codable {
     var replyID: UUID? = nil
     var includeAppearance: Bool? = nil
     var includeScrollback: Bool? = nil
+    var historyBefore: UUID? = nil
     var attachmentName: String? = nil
     var pasteUpload: Bool? = nil
     var uploadFolder: String? = nil

@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('omux', Object.freeze({
   updates: (op, arg) => ipcRenderer.invoke("updates:action", op, arg),
   phone: (op, arg) => ipcRenderer.invoke('phone:action', op, arg),
   workspace: {
+    explain: (lines,selection) => ipcRenderer.invoke('workspace:explain',lines,selection),
     copy: text => ipcRenderer.invoke('workspace:copy', text),
     choose: () => ipcRenderer.invoke('workspace:choose'),
     issues: (folder,state,page) => ipcRenderer.invoke('workspace:issues',folder,state,page),

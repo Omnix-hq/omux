@@ -65,3 +65,21 @@ import Testing
     let cycle = WorkSpaceOption(id: id, name: "Root", parent_workspace_id: child.id)
     #expect(child.path(in: [child, cycle]) == "Root / Dev")
 }
+
+@MainActor @Test func omnixProjectScopeKeepsRootsSeparateFromWorkItems() throws {
+    let projectID = UUID(), task = UUID(), issue = UUID()
+    let parent = WorkSpaceOption(id: UUID(), name: "Product", parent_workspace_id: nil)
+    let child = WorkSpaceOption(id: UUID(), name: "Mobile", parent_workspace_id: parent.id)
+    #expect(WorkSpaceOption.roots([child, parent]).map(\.id) == [parent.id])
+    let data = try JSONSerialization.data(withJSONObject: [
+        "project_id": projectID.uuidString, "workspace_id": child.id.uuidString, "active": true,
+        "task_ids": [task.uuidString], "issue_ids": [issue.uuidString]
+    ])
+    let link = try JSONDecoder().decode(OmnixProjectLink.self, from: data)
+    #expect(link.id == projectID)
+    #expect(link.workspace_id == child.id)
+    #expect(link.contains(task, in: .tasks))
+    #expect(!link.contains(task, in: .github))
+    #expect(link.contains(issue, in: .github))
+    #expect(!link.contains(issue, in: .decisions))
+}

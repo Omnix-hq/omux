@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title">
+  <title id="title">A server runs on the left. The upper right pane runs tests and the lower right shows a browser.</title>
+  <rect width="640" height="360" rx="22" fill="#192846"/>
+  <rect x="24" y="26" width="592" height="259" rx="13" fill="#0c1018" stroke="#465676"/>
+  <path d="M24 64H616 M281 64V285 M281 171H616" stroke="#465676" stroke-width="2"/>
+  <circle cx="46" cy="45" r="6" fill="#ff786f"/><circle cx="66" cy="45" r="6" fill="#ffcc68"/><circle cx="86" cy="45" r="6" fill="#76daa4"/>
+  <g font-family="system-ui,sans-serif" font-size="19" fill="#f3f7ff">
+    <text x="320" y="52" text-anchor="middle" font-weight="600">Acme API</text>
+    <text x="46" y="93">Server</text><text x="302" y="93">Tests</text><text x="302" y="201">Browser</text>
+    <g font-family="Menlo,monospace" font-size="17" fill="#a2c4fc">
+      <text x="46" y="130">$ python3 demo.py</text><text x="46" y="159" fill="#7de0bb">Ready on port 8765</text>
+      <text x="46" y="208">GET /health</text><text x="46" y="234" fill="#7de0bb">200 OK</text>
+      <text x="302" y="126">$ pytest -q</text><text x="302" y="151" fill="#7de0bb">12 passed</text>
+      <text x="302" y="237">localhost:8765/health</text><text x="302" y="262" fill="#f7fafc">{"status":"healthy"}</text>
+    </g>
+    <g stroke="#ffcd7a" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M270 69Q287 57 294 70L293 278Q279 292 269 278Z"/>
+      <path d="M324 310L283 287M285 299L282 286L297 286"/>
+      <path d="M545 315Q596 300 596 176M586 189L596 175L605 188"/>
+    </g>
+    <g fill="#ffda98" font-weight="600"><text x="230" y="336">Split right</text><text x="432" y="328">Split down</text></g>
+  </g>
+</svg>

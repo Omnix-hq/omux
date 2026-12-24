@@ -9,6 +9,7 @@
   <script src="xterm.js" defer></script>
   <script src="fit.js" defer></script>
   <script src="terminal-replay.js" defer></script>
+  <script src="codex-status.js" defer></script>
   <script src="renderer.js" defer></script>
   <script src="qrcode.js" defer></script>
   <script src="updates.js" defer></script>
@@ -58,6 +59,7 @@
       <button type="button" id="clear-alerts">Clear all</button>
       <button>Done</button>
     </form>
+    <label><input type="checkbox" id="terminal-bells"> Include background terminal bells</label>
     <div id="notification-list"></div>
   </dialog>
   <dialog id="protect">
@@ -106,7 +108,7 @@
         <div hidden id="email-confirm"><label>Email code <input id="account-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label>
           <button id="email-verify">Verify and sign in</button></div>
         <button id="account-register">Create an Omnix account</button>
-      </div><button id="logout">Sign out</button></section>
+      </div><button id="link-account" hidden>Choose Omnix space…</button><button id="logout">Sign out</button></section>
     <section id="history"><div id="records"></div><button id="clear">Clear history</button></section>
   </dialog>
   <dialog id="updates" aria-labelledby="update-heading">

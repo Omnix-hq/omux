@@ -500,6 +500,11 @@ func waitForScreen(_ hub: SessionHub, _ id: UUID, containing marker: String) asy
 
 @Test func browserDistinguishesGoogleSearchesAndLocalURLs() {
     #expect(BrowserSession.destination(for: "localhost:3000/status")?.absoluteString == "http://localhost:3000/status")
+    #expect(BrowserSession.destination(for: "LOCALHOST:3000/status")?.absoluteString == "http://LOCALHOST:3000/status")
+    #expect(BrowserSession.destination(for: "Preview.LOCAL:5173")?.absoluteString == "http://Preview.LOCAL:5173")
+    #expect(BrowserSession.destination(for: "[::1]:3000/status?q=1#log")?.absoluteString == "http://[::1]:3000/status?q=1#log")
+    #expect(BrowserSession.destination(for: "[::1]")?.absoluteString == "http://[::1]")
+    #expect(BrowserSession.destination(for: "https://LOCALHOST:3000/status")?.scheme == "https")
     #expect(BrowserSession.destination(for: "http://127.0.0.1:8080")?.host() == "127.0.0.1")
     #expect(BrowserSession.destination(for: "example.com")?.scheme == "https")
     let result = BrowserSession.destination(for: "Swift & WebKit").flatMap {
@@ -853,4 +858,30 @@ func waitForScreen(_ hub: SessionHub, _ id: UUID, containing marker: String) asy
     model.toggleWorkspacePin(model.active)
     model.active.name = "Pinned"
     #expect(model.sessions.sessions.compactMap(\.workspaceName) == ["Pinned", "First"])
+}
+
+@MainActor
+@Test func workspaceAlertsFollowLiveRequestsAndPreserveExplicitMessages() async throws {
+    let suite = "OmuxAlerts-\(UUID())"
+    let preferences = try #require(UserDefaults(suiteName: suite))
+    defer { preferences.removePersistentDomain(forName: suite) }
+    let model = AppModel(services: WorkspaceServices(preferences: preferences))
+    defer { model.shutdown() }
+    let shell = try #require(model.activeTerminal)
+    for value in ["blocked", "blocked"] {
+        _ = await model.handleLocalCommand(.init(.status, value: value, id: shell.id))
+    }
+    #expect(model.notificationHistory.count == 1)
+    #expect(model.terminalAlerts.count == 1)
+    shell.reportActivity(.working)
+    #expect(model.terminalAlerts.isEmpty)
+    shell.reportActivity(.done)
+    #expect(model.notificationHistory.count == 1)
+    shell.view.feed(text: "\u{1b}]7501;state=working:app=codex\u{7}\u{1b}]2;[!] Action Required | build\u{7}")
+    #expect(model.terminalAlerts.count == 1)
+    shell.view.feed(text: "\u{1b}]7501;state=idle:app=codex\u{7}")
+    #expect(model.terminalAlerts.isEmpty)
+    _ = await model.handleLocalCommand(.init(.notify, value: "My reminder", id: shell.id))
+    shell.reportActivity(.working)
+    #expect(model.terminalAlerts.first?.title == "My reminder")
 }
