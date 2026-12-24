@@ -19,7 +19,7 @@ jobs:
 
   pairing-compatibility:
     name: Omux and Omnix App pairing
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -40,7 +40,7 @@ jobs:
 
   macos:
     name: macOS build and Swift tests
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -57,8 +57,8 @@ jobs:
           mkdir -p "$tmux_dir"
           curl --fail --location --silent --show-error --max-time 30 \
             --output "$archive" \
-            https://github.com/tmux/tmux-builds/releases/download/v3.8/tmux-3.8-macos-x86_64.tar.gz
-          printf '%s  %s\n' e7b92e51d9e9610ce80d1c477da1e6ff6a6398ea6b6b4d4ff7b19cf60f594555 "$archive" | shasum -a 256 --check
+            https://github.com/tmux/tmux-builds/releases/download/v3.8/tmux-3.8-macos-arm64.tar.gz
+          printf '%s  %s\n' ec926bbf28ddf55d0dc7c9791d43e03e251ddab392d763f7fbb38d4b8408d051 "$archive" | shasum -a 256 --check
           tar -xzf "$archive" -C "$tmux_dir"
           "$tmux_dir/tmux" -V
           printf 'OMUX_TEST_TMUX=%s\n' "$tmux_dir/tmux" >> "$GITHUB_ENV"
@@ -72,7 +72,7 @@ jobs:
 
   ios:
     name: iPhone simulator build
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
