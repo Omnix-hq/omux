@@ -9,11 +9,15 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.Editable;
@@ -38,6 +42,7 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.RequiresApi;
 import androidx.core.content.FileProvider;
 
 import com.google.zxing.client.android.Intents;
@@ -50,6 +55,7 @@ import org.json.JSONException;
 import java.io.IOException;
 import java.io.File;
 import java.net.SocketTimeoutException;
+import java.security.GeneralSecurityException;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -130,8 +136,8 @@ public final class MainActivity extends ComponentActivity {
     private String pairingCode;
     private LinearLayout keys;
     private Button queuedQuestions;
-    private volatile String unlockedGrant;
-    private android.os.CancellationSignal verifying;
+    private volatile TrustedQuestionUnlock questionUnlock;
+    private CancellationSignal verifying;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -188,9 +194,7 @@ public final class MainActivity extends ComponentActivity {
     @Override
     protected void onStop() {
         active = false;
-        unlockedGrant = null;
-        if (verifying != null) verifying.cancel();
-        verifying = null;
+        lockQuestions();
         handler.removeCallbacks(refresh);
         handler.removeCallbacks(discover);
         super.onStop();
@@ -714,6 +718,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void disconnect(String error) {
+        lockQuestions();
         handler.removeCallbacks(refresh);
         if (client != null) client.close();
         client = null;
@@ -760,6 +765,11 @@ public final class MainActivity extends ComponentActivity {
                 runOnUiThread(() -> {
                     if (client != attempt) return;
                     boolean changed = !terminals.equals(list);
+                    // The host sends a single trusted session for the entire terminal list.
+                    if (list.isEmpty() || terminals.isEmpty()
+                            || !java.util.Objects.equals(terminals.get(0).grant(), list.get(0).grant())) {
+                        lockQuestions();
+                    }
                     terminals = list;
                     refreshing = false;
                     if (currentId == null && changed && panel == Panel.DEVICES) showTerminals();
@@ -987,36 +997,98 @@ public final class MainActivity extends ComponentActivity {
         if (draft != null) submit(question ? draft.text : draft.text + "\r", draft);
     }
 
-    private void unlockQuestion(TerminalClient attempt, String grant) {
+    private void lockQuestions() {
+        questionUnlock = null;
+        CancellationSignal pending = verifying;
+        verifying = null;
+        if (pending != null) pending.cancel();
+    }
+
+    private boolean currentQuestion(CancellationSignal signal, TerminalClient attempt,
+                                    TerminalClient.Terminal question) {
+        if (verifying != signal) return false;
+        TerminalClient.Terminal current = selectedTerminal();
+        if (active && client == attempt && !attempt.isViewOnly() && input != null && current != null && current.running()
+                && !requiresMac(current) && "question".equals(current.codexAction())
+                && question.id().equals(current.id()) && question.attention().equals(current.attention())
+                && question.grant().equals(current.grant())) return true;
+        lockQuestions();
+        return false;
+    }
+
+    private void unlockFailed(CancellationSignal signal) {
+        if (verifying != signal) return;
+        lockQuestions();
+        if (input != null) showInputStatus("Unlock failed. Retry or end trust on the desktop.");
+    }
+
+    private void unlockQuestion(TerminalClient attempt, TerminalClient.Terminal question) {
         if (!active || verifying != null) return;
         if (Build.VERSION.SDK_INT < 30) {
             showInputStatus("End trust on the desktop to use Strict Mode.");
             return;
         }
-        android.os.CancellationSignal signal = new android.os.CancellationSignal();
+        questionUnlock = null;
+        CancellationSignal signal = new CancellationSignal();
         verifying = signal;
-        new android.hardware.biometrics.BiometricPrompt.Builder(this)
+        network.execute(() -> {
+            try {
+                var challenge = TrustedQuestionUnlock.prepare(question.grant());
+                runOnUiThread(() -> {
+                    if (!currentQuestion(signal, attempt, question)) return;
+                    try {
+                        promptForQuestion(signal, attempt, question, challenge);
+                    } catch (RuntimeException error) {
+                        unlockFailed(signal);
+                    }
+                });
+            } catch (GeneralSecurityException | IOException | RuntimeException error) {
+                runOnUiThread(() -> unlockFailed(signal));
+            }
+        });
+    }
+
+    @RequiresApi(30)
+    private void promptForQuestion(CancellationSignal signal, TerminalClient attempt,
+                                   TerminalClient.Terminal question, TrustedQuestionUnlock.Challenge challenge) {
+        BiometricPrompt prompt = new BiometricPrompt.Builder(this)
                 .setTitle("Unlock trusted Codex question input")
-                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 .setNegativeButton("Cancel", getMainExecutor(), (dialog, which) -> {
-                    if (verifying == signal) verifying = null;
-                }).build().authenticate(signal, getMainExecutor(),
-                    new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-                        @Override public void onAuthenticationSucceeded(
-                                android.hardware.biometrics.BiometricPrompt.AuthenticationResult result) {
-                            if (verifying != signal) return;
-                            verifying = null;
-                            if (active && client == attempt && input != null) {
-                                unlockedGrant = grant;
-                                showInputStatus("Unlocked. Tap again to send.");
+                    if (verifying == signal) lockQuestions();
+                }).build();
+        prompt.authenticate(new BiometricPrompt.CryptoObject(challenge.signer()), signal, getMainExecutor(),
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        if (!currentQuestion(signal, attempt, question)) return;
+                        BiometricPrompt.CryptoObject crypto = result.getCryptoObject();
+                        network.execute(() -> {
+                            try {
+                                var signature = crypto == null ? null : crypto.getSignature();
+                                var unlock = challenge.finish(signature, SystemClock.elapsedRealtime());
+                                runOnUiThread(() -> finishUnlock(signal, attempt, question, unlock));
+                            } catch (GeneralSecurityException | RuntimeException error) {
+                                runOnUiThread(() -> unlockFailed(signal));
                             }
-                        }
-                        @Override public void onAuthenticationError(int code, CharSequence message) {
-                            if (verifying != signal) return;
-                            verifying = null;
-                            if (input != null) showInputStatus("Unlock failed. Retry or end trust on the desktop.");
-                        }
-                    });
+                        });
+                    }
+
+                    @Override public void onAuthenticationError(int code, CharSequence message) {
+                        unlockFailed(signal);
+                    }
+                });
+    }
+
+    private void finishUnlock(CancellationSignal signal, TerminalClient attempt,
+                              TerminalClient.Terminal question, TrustedQuestionUnlock unlock) {
+        if (!currentQuestion(signal, attempt, question)) return;
+        if (unlock == null) {
+            unlockFailed(signal);
+            return;
+        }
+        verifying = null;
+        questionUnlock = unlock;
+        showInputStatus("Unlocked. Tap again to send.");
     }
 
     private void submit(String value, TerminalDrafts.Draft draft) {
@@ -1026,8 +1098,9 @@ public final class MainActivity extends ComponentActivity {
                 || requiresMac(terminal) || sending || input == null) return;
         String attention = "question".equals(terminal.codexAction()) ? terminal.attention() : null;
         String grant = attention != null ? terminal.grant() : null;
-        if (grant != null && !grant.equals(unlockedGrant)) {
-            unlockQuestion(attempt, grant);
+        TrustedQuestionUnlock unlock = questionUnlock;
+        if (grant != null && (unlock == null || !unlock.permits(grant, SystemClock.elapsedRealtime()))) {
+            unlockQuestion(attempt, terminal);
             return;
         }
         sending = true;
@@ -1035,11 +1108,16 @@ public final class MainActivity extends ComponentActivity {
         updateTerminal(null);
         network.execute(() -> {
             try {
-                if (grant != null && !grant.equals(unlockedGrant)) throw new TerminalClient.Rejected("Session locked.");
+                if (grant != null && (unlock != questionUnlock || !unlock.permits(grant, SystemClock.elapsedRealtime()))) {
+                    throw new TerminalClient.Rejected("Session locked.");
+                }
                 attempt.send(terminal.id(), value, attention, grant);
                 runOnUiThread(() -> {
                     if (client != attempt) return;
                     sending = false;
+                    if (grant != null && unlock == questionUnlock) {
+                        questionUnlock = unlock.renew(grant, SystemClock.elapsedRealtime());
+                    }
                     boolean cleared = drafts.confirmed(terminal.id(), draft);
                     if (input != null) {
                         if (cleared && terminal.id().equals(currentId)) input.setText("");

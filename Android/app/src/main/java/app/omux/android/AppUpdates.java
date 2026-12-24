@@ -134,24 +134,24 @@ final class AppUpdates {
             throws IOException, PackageManager.NameNotFoundException {
         PackageManager manager = context.getPackageManager();
         String name = context.getPackageName();
-        boolean modern = Build.VERSION.SDK_INT >= 28;
-        int flags = modern ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        int flags = Build.VERSION.SDK_INT >= 28
+                ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
         PackageInfo installed = manager.getPackageInfo(name, flags);
         PackageInfo candidate = manager.getPackageArchiveInfo(file.getAbsolutePath(), flags);
-        verifyPackage(packageIdentity(installed, modern), candidate == null ? null : packageIdentity(candidate, modern),
+        verifyPackage(packageIdentity(installed), candidate == null ? null : packageIdentity(candidate),
                 name, version);
     }
 
     @SuppressWarnings("deprecation")
-    private static PackageIdentity packageIdentity(PackageInfo info, boolean modern) {
-        Signature[] signatures = modern && info.signingInfo != null
+    private static PackageIdentity packageIdentity(PackageInfo info) {
+        Signature[] signatures = Build.VERSION.SDK_INT >= 28 && info.signingInfo != null
                 ? info.signingInfo.getApkContentsSigners() : info.signatures;
         Set<String> signers = new HashSet<>();
         if (signatures != null) {
             for (Signature signature : signatures) signers.add(signature.toCharsString());
         }
         return new PackageIdentity(info.packageName, info.versionName,
-                modern ? info.getLongVersionCode() : info.versionCode, signers);
+                Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode, signers);
     }
 
     static void verifyPackage(PackageIdentity installed, PackageIdentity candidate, String name, String version)
