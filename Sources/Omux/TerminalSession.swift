@@ -389,6 +389,9 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private var codexProgramActivity: TerminalActivity?
     private var codexProgramAction: CodexActionKind?
     private var codexTitleRequiresAction = false
+    // A restored terminal title alone must not turn replayed text into a live request.
+    private enum ApprovalDisplay { case inactive, awaitingPrompt, visible }
+    private var approvalDisplay = ApprovalDisplay.inactive
     private let workspaceID: UUID
     private let hub: SessionHub
     private let startsWithCommand: Bool
@@ -435,6 +438,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         view.onOutput = { [weak self] bytes in
             guard let self else { return }
             self.promptRevision &+= 1
+            if !bytes.isEmpty { self.refreshApprovalDisplay() }
             self.scheduleDirectoryRefresh()
             self.hub.output(Data(bytes), from: self.id)
         }
@@ -632,11 +636,13 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private func receiveCodexStatus(_ bytes: ArraySlice<UInt8>) {
         guard bytes.count <= 120, let payload = String(bytes: bytes, encoding: .utf8) else { return }
         let fields = payload.split(separator: ":")
-        if fields == ["state=clear"], codexProgramActivity != nil {
+        if fields == ["state=clear"] {
+            approvalDisplay = .inactive
+            codexTitleRequiresAction = false
+            guard codexProgramActivity != nil else { return }
             view.codexActive = false
             codexProgramActivity = nil
             codexProgramAction = nil
-            codexTitleRequiresAction = false
             codexAction = nil
             reportActivity(nil)
             return
@@ -652,7 +658,10 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             guard fields.count == 2 else { return }
             action = nil
         }
-        if state != .working { codexTitleRequiresAction = false }
+        if state != .working {
+            codexTitleRequiresAction = false
+            approvalDisplay = .inactive
+        }
         codexProgramActivity = state
         view.codexActive = true
         codexProgramAction = action
@@ -692,6 +701,19 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         default: nil
         }
         onAttention?(attentionID, message)
+    }
+
+    private func refreshApprovalDisplay() {
+        // The fallback affects only the sidebar. Never infer a remote grant from terminal text.
+        guard approvalDisplay != .inactive, !hasCommandRequest,
+              !view.getTerminal().synchronizedOutputActive else { return }
+        let next: ApprovalDisplay = hub.commandPermission(in: id) == nil ? .awaitingPrompt : .visible
+        if next != approvalDisplay { approvalDisplay = next }
+    }
+
+    var needsApproval: Bool {
+        guard isRunning else { return false }
+        return (hasCommandRequest && attentionID != nil) || approvalDisplay == .visible
     }
 
     var hasCommandRequest: Bool {
@@ -803,6 +825,11 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         let actionTitle = safeTitle.hasPrefix("● ") ? String(safeTitle.dropFirst(2)) : safeTitle
         let actionPrefixes = ["[ ! ] Action Required", "[ . ] Action Required", "[!] Action Required"]
         codexTitleRequiresAction = actionPrefixes.contains { actionTitle == $0 || actionTitle.hasPrefix($0 + " |") }
+        if !codexTitleRequiresAction || view.applyingReplay {
+            approvalDisplay = .inactive
+        } else if approvalDisplay == .inactive {
+            approvalDisplay = .awaitingPrompt
+        }
         if !safeTitle.isEmpty { self.title = safeTitle }
         updateCodexActivity()
         hub.update(info)
