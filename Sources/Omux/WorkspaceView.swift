@@ -722,12 +722,12 @@ struct WorkspaceView: View {
                                         model.error = "Couldn’t verify a single local server on this port. Check that it’s running and try again."
                                         return
                                     }
-                                    model.mobileAccess.sharePreview(port, ipv6: listener.hasPrefix("v6:")) {
+                                    model.mobileAccess.sharePreview(port, workspaceID: workspace.id, ipv6: listener.hasPrefix("v6:")) {
                                         await WorkspacePorts.previewListener(port: port) == listener
                                     }
                                 }
                             }
-                            .disabled(!model.mobileAccess.devices.contains { !$0.access.readOnly })
+                            .disabled(!model.mobileAccess.devices.contains { model.mobileAccess.canControl($0) && ($0.access.workspaceID == nil || $0.access.workspaceID == workspace.id) })
                         }
                     }
                 } label: {

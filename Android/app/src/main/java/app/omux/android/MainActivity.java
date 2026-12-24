@@ -961,7 +961,7 @@ public final class MainActivity extends ComponentActivity {
         }
         boolean running = terminal != null && terminal.running();
         if (!running) showInputStatus(terminal == null ? "This terminal is no longer available." : "Shell exited.");
-        else if (client != null && client.isViewOnly()) showInputStatus("View-only access");
+        else if (client != null && client.isViewOnly()) showInputStatus(client.accessNotice());
         else if (requiresMac(terminal)) showInputStatus("This request requires your Mac.");
         boolean writable = running && client != null && !client.isViewOnly() && !requiresMac(terminal);
         boolean question = terminal != null && "question".equals(terminal.codexAction());
@@ -1009,8 +1009,8 @@ public final class MainActivity extends ComponentActivity {
         if (verifying != signal) return false;
         TerminalClient.Terminal current = selectedTerminal();
         if (active && client == attempt && !attempt.isViewOnly() && input != null && current != null && current.running()
-                && !requiresMac(current) && "question".equals(current.codexAction())
-                && question.id().equals(current.id()) && question.attention().equals(current.attention())
+                && !requiresMac(current) && current.codexAction().equals(question.codexAction())
+                && question.id().equals(current.id()) && java.util.Objects.equals(question.attention(), current.attention())
                 && question.grant().equals(current.grant())) return true;
         lockQuestions();
         return false;
@@ -1025,7 +1025,7 @@ public final class MainActivity extends ComponentActivity {
     private void unlockQuestion(TerminalClient attempt, TerminalClient.Terminal question) {
         if (!active || verifying != null) return;
         if (Build.VERSION.SDK_INT < 30) {
-            showInputStatus("End trust on the desktop to use Strict Mode.");
+            showInputStatus("Biometric control requires Android 11 or later.");
             return;
         }
         questionUnlock = null;
@@ -1052,7 +1052,7 @@ public final class MainActivity extends ComponentActivity {
     private void promptForQuestion(CancellationSignal signal, TerminalClient attempt,
                                    TerminalClient.Terminal question, TrustedQuestionUnlock.Challenge challenge) {
         BiometricPrompt prompt = new BiometricPrompt.Builder(this)
-                .setTitle("Unlock trusted Codex question input")
+                .setTitle("Unlock Omux terminal control")
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 .setNegativeButton("Cancel", getMainExecutor(), (dialog, which) -> {
                     if (verifying == signal) lockQuestions();
@@ -1097,7 +1097,7 @@ public final class MainActivity extends ComponentActivity {
         if (attempt == null || attempt.isViewOnly() || terminal == null || !terminal.running()
                 || requiresMac(terminal) || sending || input == null) return;
         String attention = "question".equals(terminal.codexAction()) ? terminal.attention() : null;
-        String grant = attention != null ? terminal.grant() : null;
+        String grant = terminal.grant();
         TrustedQuestionUnlock unlock = questionUnlock;
         if (grant != null && (unlock == null || !unlock.permits(grant, SystemClock.elapsedRealtime()))) {
             unlockQuestion(attempt, terminal);

@@ -9,11 +9,35 @@ import OSLog
 public final class RemoteSessionHost {
     public struct Access: Equatable, Sendable {
         public let workspaceID: UUID?
+        public enum Mode: String, CaseIterable, Sendable {
+            case viewOnly = "View Only"
+            case strict = "Strict Mode"
+            case approve = "Approve Mode"
+        }
+
         public let readOnly: Bool
+        public let mode: Mode?
+        public let minutes: Int
+        public let agentApprovals: Bool
+        public static let durationRange = TrustedInput.durationRange
+        var timed: Bool { mode != nil && !readOnly }
+
+        public init(workspaceID: UUID? = nil, mode: Mode, minutes: Int = 60, agentApprovals: Bool = false) {
+            self.workspaceID = workspaceID
+            self.mode = mode
+            self.minutes = minutes
+            readOnly = mode == .viewOnly
+            self.agentApprovals = !readOnly && agentApprovals
+        }
+
+        // Compatibility for callers using the original per-action desktop review policy.
 
         public init(workspaceID: UUID? = nil, readOnly: Bool = true) {
             self.workspaceID = workspaceID
             self.readOnly = readOnly || workspaceID != nil
+            mode = nil
+            minutes = 0
+            agentApprovals = false
         }
     }
 
@@ -78,27 +102,87 @@ public final class RemoteSessionHost {
     }
 
     private var grants: [UUID: TrustedInput] = [:]
+    @ObservationIgnored private var grantTimers: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var restarting: [UUID: UUID] = [:]
     private var trustRequests: [UUID: Set<UUID>] = [:]
 
+    @ObservationIgnored var grantNow: () -> ContinuousClock.Instant = { .now }
+
     private func currentGrant(_ id: UUID) -> TrustedInput? {
-        guard let grant = grants[id], grant.active() else { return nil }
+        let now = grantNow()
+        guard let grant = grants[id], grant.active(now: now), !grant.requiresVerification(now: now) else { return nil }
         return grant
     }
 
     public func trustedUntil(_ id: UUID) -> Date? { currentGrant(id)?.displayEnd }
 
+    public func canControl(_ device: Device) -> Bool {
+        !device.access.readOnly && (!device.access.timed || currentGrant(device.id) != nil)
+    }
+
+    public func sessionEnd(_ id: UUID) -> Date? {
+        guard let grant = grants[id], grant.active(now: grantNow()) else { return nil }
+        return grant.displayEnd
+    }
+
+    public func nextCheck(_ id: UUID) -> Date? { grants[id]?.displayCheck }
+
+    public func needsVerification(_ id: UUID) -> Bool {
+        sessionEnd(id) != nil && grants[id]?.requiresVerification(now: grantNow()) == true
+    }
+
+    // Restart is a new, explicit Mac authorization for the same scope, mode and
+    // duration. It never restores the previous agent approval opt-in.
+    public func restartControl(_ id: UUID, authenticate: @MainActor () async -> Bool) async -> Bool {
+        guard isAvailable, sessionEnd(id) == nil, restarting[id] == nil,
+              let access = devices.first(where: { $0.id == id })?.access, access.timed else { return false }
+        let request = UUID()
+        restarting[id] = request
+        defer { if restarting[id] == request { restarting[id] = nil } }
+        guard await authenticate(), restarting[id] == request, isAvailable, accountPermitsAccess?() == true,
+              devices.contains(where: { $0.id == id }), sessionEnd(id) == nil,
+              let grant = TrustedInput(minutes: access.minutes, strict: access.mode == .strict,
+                                       now: grantNow()) else { return false }
+        endTrust(id)
+        install(grant, for: id)
+        return true
+    }
+
+    public func verifyOnMac(_ id: UUID, authenticate: @MainActor () async -> Bool) async -> Bool {
+        guard needsVerification(id), let original = grants[id]?.id, await authenticate(),
+              isAvailable, accountPermitsAccess?() == true,
+              var grant = grants[id], grant.id == original, grant.verify(now: grantNow()) else { return false }
+        clearTransfers(id)
+        install(grant, for: id)
+        return true
+    }
+
+    private func clearTransfers(_ id: UUID) {
+        for peerID in peerRoutes.filter({ $0.value == id }).keys {
+            uploads.removeValue(forKey: peerID)?.discard()
+            workspaceUploads.removeValue(forKey: peerID)?.discard()
+            if previewConnections[peerID] != nil { peers[peerID]?.close() }
+        }
+    }
+
     public func endTrust(_ id: UUID) {
+        restarting[id] = nil
+        grantTimers.removeValue(forKey: id)?.cancel()
+        if devices.contains(where: { $0.id == id && $0.access.timed }) {
+            approvalDevices.remove(id)
+            clearTransfers(id)
+        }
         trustRequests[id] = nil
         grants[id] = nil
     }
 
     private func canStartTrust(for id: UUID) -> Bool {
         isAvailable && accountPermitsAccess?() == true && currentGrant(id) == nil
-            && devices.contains(where: { $0.id == id && !$0.access.readOnly })
+            && devices.contains(where: { $0.id == id && !$0.access.readOnly && !$0.access.timed })
     }
 
     public func prepareTrust(_ id: UUID, minutes: Int) -> TrustRequest? {
-        guard canStartTrust(for: id) else { return nil }
+        guard [15, 60, 480].contains(minutes), canStartTrust(for: id) else { return nil }
         let request = TrustRequest(deviceID: id, minutes: minutes)
         trustRequests[id, default: []].insert(request.id)
         return request
@@ -118,8 +202,18 @@ public final class RemoteSessionHost {
         guard isPendingTrust(request), canStartTrust(for: id),
               let grant = TrustedInput(minutes: request.minutes) else { return }
         trustRequests[id] = nil
+        install(grant, for: id)
+    }
+
+    private func install(_ grant: TrustedInput, for id: UUID) {
         grants[id] = grant
-        Task { [weak self] in
+        grantTimers[id]?.cancel()
+        grantTimers[id] = Task { [weak self] in
+            if let checkpoint = grant.checkpoint {
+                try? await Task.sleep(until: checkpoint, clock: .continuous)
+                guard self?.grants[id]?.id == grant.id else { return }
+                self?.clearTransfers(id)
+            }
             try? await Task.sleep(until: grant.deadline, clock: .continuous)
             if self?.grants[id]?.id == grant.id { self?.endTrust(id) }
         }
@@ -135,6 +229,7 @@ public final class RemoteSessionHost {
     public var isAvailable: Bool { enabled && !isSuspended }
     public private(set) var approvalDevices: Set<UUID> = []
     public private(set) var invitationPort: UInt16?
+    public var invitationAccess: Access? { invitation.flatMap { routes[$0]?.access } }
     public private(set) var starting = false
     public private(set) var clientCount = 0
     public private(set) var devices: [Device] = []
@@ -143,7 +238,7 @@ public final class RemoteSessionHost {
 
     @ObservationIgnored private let hub: SessionHub
     @ObservationIgnored private let invitationLifetime: Duration
-    @ObservationIgnored private var invitation: UUID?
+    private var invitation: UUID?
     @ObservationIgnored private var invitationExpiry: Task<Void, Never>?
     @ObservationIgnored private var invitationDeadline: ContinuousClock.Instant?
     @ObservationIgnored private var pendingPairing: PendingPairing?
@@ -196,6 +291,7 @@ public final class RemoteSessionHost {
         guard isSuspended != suspended else { return }
         isSuspended = suspended
         guard suspended else { return }
+        for device in devices { endTrust(device.id) }
         trustRequests.removeAll()
         grants.removeAll()
         cancelInvitation()
@@ -205,7 +301,8 @@ public final class RemoteSessionHost {
     }
 
     public func setCodexApprovals(_ allowed: Bool, for id: UUID) {
-        guard isAvailable, devices.contains(where: { $0.id == id && !$0.access.readOnly }) else { return }
+        guard isAvailable, let device = devices.first(where: { $0.id == id }),
+              !device.access.readOnly, !device.access.timed || sessionEnd(id) != nil else { return }
         if allowed { approvalDevices.insert(id) }
         else { approvalDevices.remove(id) }
     }
@@ -229,6 +326,10 @@ public final class RemoteSessionHost {
     public func issueInvitation(access: Access, address: String = "127.0.0.1") {
         guard isAvailable, devices.count + provisionalDevices.count < 16,
               IPv4Address(address) != nil, address != "0.0.0.0" else { return }
+        if access.timed && (!Access.durationRange.contains(access.minutes) || accountPermitsAccess?() != true) {
+            error = "Sign in and choose a duration between 1 minute and 24 hours."
+            return
+        }
         guard approvedAddress == nil || approvedAddress == address else {
             error = "Turn off Mobile Access before switching networks."
             return
@@ -411,8 +512,10 @@ public final class RemoteSessionHost {
         }
     }
 
-    public func sharePreview(_ port: UInt16, ipv6: Bool = false, isCurrentService: @escaping @MainActor () async -> Bool) {
-        let eligible = Set(devices.filter { !$0.access.readOnly }.map(\.id))
+    public func sharePreview(_ port: UInt16, workspaceID: UUID? = nil, ipv6: Bool = false, isCurrentService: @escaping @MainActor () async -> Bool) {
+        let eligible = Set(devices.filter {
+            canControl($0) && ($0.access.workspaceID == nil || $0.access.workspaceID == workspaceID)
+        }.map(\.id))
         guard isAvailable, !eligible.isEmpty, port > 0, !routes.values.contains(where: { $0.listener.port?.rawValue == port }),
               !previewPorts.contains(port), previewPorts.count < 8 else { return }
         previewPorts.insert(port)
@@ -482,7 +585,15 @@ public final class RemoteSessionHost {
                           route.verificationKey?.isValidSignature(signature, for: proof) == true else {
                         throw RemoteSessionError.invalidPairing
                     }
-                    try peer.send(RemoteReply(id: request.id, accepted: true, viewOnly: route.access.readOnly))
+                    if route.access.timed, self.provisionalDevices[routeID] != nil {
+                        guard self.accountPermitsAccess?() == true,
+                              let grant = TrustedInput(minutes: route.access.minutes, strict: route.access.mode == .strict,
+                                                       now: self.grantNow()) else { self.revoke(routeID); return }
+                        self.install(grant, for: routeID)
+                        if route.access.agentApprovals { self.approvalDevices.insert(routeID) }
+                    }
+                    let locked = route.access.readOnly || (route.access.timed && self.currentGrant(routeID) == nil)
+                    try peer.send(RemoteReply(id: request.id, accepted: true, viewOnly: locked))
                     authenticationTimeout.cancel()
                     self.connected.insert(id)
                     self.clientCount = self.connected.count
@@ -498,6 +609,7 @@ public final class RemoteSessionHost {
                     return
                 }
                 if request.operation == .previewOpen, let port = request.previewPort,
+                   !route.access.timed || self.currentGrant(routeID) != nil,
                    self.previewGrants[port]?.contains(routeID) == true, self.previewConnections.count < 12 {
                     guard self.previewConnections[id] == nil else { return }
                     self.previewConnections[id] = port
@@ -565,11 +677,26 @@ public final class RemoteSessionHost {
         if !answeredCommandPermissions.isEmpty {
             answeredCommandPermissions.formIntersection(sessions.compactMap(\.attentionID))
         }
+        let grant = currentGrant(deviceID)
+        let writable = !access.readOnly && (!access.timed || (grant != nil && accountPermitsAccess?() == true))
+        if access.timed {
+            switch request.operation {
+            case .input, .reply, .commandPermission, .attachmentStart, .attachmentChunk, .attachmentFinish, .reviewProposal:
+                guard writable, request.trustedSession == grant?.id else {
+                    reply.error = needsVerification(deviceID) ? "Verify Strict Mode on your Mac in Mobile Access."
+                        : "Access changed. Refresh the terminal or pair again."
+                    return reply
+                }
+            default: break
+            }
+        }
         let visibleSessions = sessions.filter { access.workspaceID == nil || $0.workspaceID == access.workspaceID }
             .map { info -> TerminalSessionInfo in
                 var info = info
-                info.supportsWorkspaceUploads = !access.readOnly && info.supportsAttachments == true
-                if !access.readOnly, approvalDevices.contains(deviceID), info.isRunning,
+                info.supportsWorkspaceUploads = writable && info.supportsAttachments == true
+                info.canApproveCodexPermission = nil
+                info.commandPermissionReview = nil
+                if writable, approvalDevices.contains(deviceID), info.isRunning,
                    info.activity == .blocked, info.attentionID != nil,
                    info.codexAction == .permission, info.requiresMacReview != true {
                     info.canApproveCodexPermission = true
@@ -577,6 +704,7 @@ public final class RemoteSessionHost {
                        let attention = info.attentionID,
                        !answeredCommandPermissions.contains(attention) {
                         info.commandPermissionReview = hub.commandPermission(in: info.id)?.review
+                        if access.timed && info.commandPermissionReview == nil { info.canApproveCodexPermission = nil }
                     }
                 }
                 return info
@@ -591,7 +719,7 @@ public final class RemoteSessionHost {
             switch request.operation {
             case .screen where allowed:
                 break
-            case .input where allowed && request.attentionID == session.attentionID
+            case .input where !access.timed && allowed && request.attentionID == session.attentionID
                 && request.attentionID.map({ !answeredCommandPermissions.contains($0) }) == true
                 && request.bytes.map(Self.approvalKeys.contains) == true:
                 break
@@ -606,15 +734,32 @@ public final class RemoteSessionHost {
         }
         switch request.operation {
         case .input, .reply, .commandPermission, .attachmentStart:
-            guard !access.readOnly, !reviewingWrite, let session,
-                  let approveMobileWrite else {
+            guard writable, !reviewingWrite, let session else {
                 reply.error = "This action requires local review. Use the Mac directly."
                 return reply
             }
             let currentQuestion = request.operation == .input && session.isRunning &&
                 session.activity == .blocked && session.codexAction == .question && session.requiresMacReview != true &&
                 request.attentionID != nil && request.attentionID == session.attentionID
-            guard let detail = Self.writeDescription(request, currentQuestion: currentQuestion) else {
+            if access.timed {
+                // Timed sessions never fall back to a per-action prompt. Permission
+                // decisions use only the structured, replay-protected handler below.
+                switch request.operation {
+                case .input where currentQuestion && Self.writeDescription(request, currentQuestion: true) != nil,
+                     .input where session.isRunning && session.activity != .blocked && session.codexAction == nil
+                        && session.attentionID == nil && request.attentionID == nil,
+                     .commandPermission where session.canApproveCodexPermission == true,
+                     .reply where session.isRunning && request.attentionID == session.attentionID,
+                     .attachmentStart where session.isRunning && session.attentionID == nil && session.supportsAttachments == true
+                        && Self.writeDescription(request, currentQuestion: false) != nil:
+                    break
+                default:
+                    reply.error = "Review this request on your Mac."
+                    return reply
+                }
+                break
+            }
+            guard let approveMobileWrite, let detail = Self.writeDescription(request, currentQuestion: currentQuestion) else {
                 reply.error = "This action requires local review. Use the Mac directly."
                 return reply
             }
@@ -651,10 +796,15 @@ public final class RemoteSessionHost {
         }
         switch request.operation {
         case .list:
-            reply.trustedSession = currentGrant(deviceID)?.id
+            reply.trustedSession = writable ? grant?.id : nil
+            reply.viewOnly = !writable
+            if access.timed && !writable {
+                reply.accessNotice = needsVerification(deviceID) ? "Verify Strict Mode on your Mac in Mobile Access."
+                    : "Session ended. Restart control on your Mac in Mobile Access."
+            }
             reply.supportsReview = true
             reply.sessions = visibleSessions
-            reply.previewPorts = previewPorts.filter { previewGrants[$0]?.contains(deviceID) == true }.sorted()
+            reply.previewPorts = writable ? previewPorts.filter { previewGrants[$0]?.contains(deviceID) == true }.sorted() : []
         case .reviewSnapshot:
             guard let session, let kind = request.reviewKind,
                   let item = reviews[session.workspaceID]?[kind], item.expiry > .now,
@@ -679,7 +829,7 @@ public final class RemoteSessionHost {
             reviews[session.workspaceID]?["Changes"]?.proposals[kind == "PR"] = Proposal(sender: deviceID, text: text)
             reply.accepted = true
         case .previewList:
-            reply.previewPorts = previewPorts.filter { previewGrants[$0]?.contains(deviceID) == true }.sorted()
+            reply.previewPorts = writable ? previewPorts.filter { previewGrants[$0]?.contains(deviceID) == true }.sorted() : []
         case .previewOpen:
             reply.error = "This preview is no longer shared or has too many connections."
         case .redeem, .authenticate:

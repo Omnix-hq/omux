@@ -2,7 +2,7 @@
 
 The iPhone companion connects to a Mac running Omux so you can view terminal output and send input.
 
-On iPhone, choose **Queued questions** while Codex is waiting for an answer. Sending text types it into the current question. Use the return key to submit it. In a Trusted Session, unlock with biometrics and tap again to send. If the prompt changes, refresh before retrying. Strict Mode still asks for desktop approval.
+On iPhone, choose **Queued questions** while Codex is waiting for an answer. Sending text types it into the current question. Use the return key to submit it. For timed control, unlock with biometrics and tap again to send. If the prompt changes, refresh before retrying. Strict Mode pauses control every 30 minutes for verification on the Mac. Approve Mode needs no repeat Mac checks.
 
 ## Build and run
 

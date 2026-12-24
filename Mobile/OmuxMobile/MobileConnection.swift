@@ -21,12 +21,14 @@ final class MobileConnection {
     private(set) var connectionError: String?
     private(set) var inputError: String?
     private(set) var remembersMac: Bool
+    private(set) var accessNotice: String?
     private var drafts = TerminalDrafts()
 
     @ObservationIgnored private let client = RemoteTerminalClient()
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var selected: UUID?
+    @ObservationIgnored private var unlockUntil = ContinuousClock.now
     @ObservationIgnored private var unlockedGrant: UUID?
     @ObservationIgnored private var inputRequest: UUID?
 
@@ -121,7 +123,7 @@ final class MobileConnection {
         guard state == .connected, !isViewOnly, !sending,
               let terminal = terminals.first(where: { $0.id == id && $0.isRunning }) else { return false }
         let attention = terminal.codexAction == .question ? terminal.attentionID : nil
-        let grant = attention == nil ? nil : client.trustedSession
+        let grant = client.trustedSession
 
         let request = UUID()
         inputRequest = request
@@ -134,15 +136,17 @@ final class MobileConnection {
             }
         }
         do {
-            if let grant, unlockedGrant != grant {
+            if let grant, unlockedGrant != grant || ContinuousClock.now >= unlockUntil {
                 guard try await LAContext().evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
-                          localizedReason: "Unlock trusted Codex question input"),
+                          localizedReason: "Unlock Omux terminal control"),
                       inputRequest == request, selected == id, client.trustedSession == grant else { return false }
+                unlockUntil = .now.advanced(by: .seconds(300))
                 unlockedGrant = grant
                 inputError = "Unlocked. Tap again to send."
                 return false
             }
             try await client.send(bytes, to: id, attention: attention, grant: grant)
+            if let grant, unlockedGrant == grant { unlockUntil = .now.advanced(by: .seconds(300)) }
             return true
         } catch {
             if inputRequest == request, selected == id {
@@ -161,6 +165,8 @@ final class MobileConnection {
     private func refresh(on attempt: UUID) async throws {
         let sessions = try await client.sessions()
         guard generation == attempt else { return }
+        isViewOnly = client.isViewOnly
+        accessNotice = client.accessNotice
         terminals = sessions
         state = .connected
         guard let id = selected, sessions.contains(where: { $0.id == id }) else {

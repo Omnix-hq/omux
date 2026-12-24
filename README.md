@@ -123,7 +123,7 @@ The build fetches SwiftTerm through Swift Package Manager. Use `./scripts/build-
 ## 0.2 preview workflow
 
 1. Open a repository. Use GitHub to browse issues, Changes to review a diff, or Omnix to share tasks, decisions and initiatives with Android.
-2. Pair a phone and choose View Only, Strict Mode or a time-limited Trusted Session. Strict Mode asks on desktop for each input or upload. Open Received to locate transferred files.
+2. On Mac, select **View Only**, **Strict Mode** or **Approve Mode** before pairing. **Current Workspace Only** works with all three. Open Received to locate transferred files.
 3. In installed Windows and Linux previews, choose **Quit and keep sessions** to leave shells and agents running locally. Phone access stops. Reopen the same profile to reconnect. **End sessions and quit** stops the processes. Rebooting or stopping the helper ends continuity.
 
 These features describe the development build. Check [published assets](https://github.com/Omnix-hq/omux/releases) before installing.
@@ -353,7 +353,7 @@ On Mac, choose **File → Connect a Workspace** for SSH or tmux. Run the install
 
 ### Why does the desktop still ask me to approve something?
 
-Strict Mode checks actions on the desktop. A Trusted Session can allow input for a limited time. Supported Codex command decisions require a separate opt-in. Uploads, sign-in and unsupported requests still need desktop review. [Set up phone review](docs/user-guide.md#review-codex-commands-away-from-your-computer)
+On Mac, Strict Mode pauses control for verification every 30 minutes. Approve Mode allows control for the selected duration without repeat Mac checks. Turn on **Allow Agent Approvals** separately for supported Codex decisions. [Set up phone review](docs/user-guide.md#review-codex-commands-away-from-your-computer)
 
 ### How can I support Omux?
 
@@ -379,12 +379,12 @@ Omux is available under the [MIT License](LICENSE). The macOS terminal uses [Swi
 
 ### v0.2.0 security and distribution
 
-On Mac, select **Account** to open the Omnix sign-in page in your default browser. Choose Google or verify an existing account by email code. If you close the tab, select **Account → Reopen Sign-In Page** while sign-in is pending. After verification, Omux returns to the foreground. **Create an account** opens registration in a separate tab. For Google, allow the Supabase callback `app.omux.desktop://auth/callback/*`. On Windows and Linux, use the email code under **Account**. A desktop account alone does not authorize a phone. Keep access view-only unless you need to send input. In Strict Mode, keep Omux in front and approve each input or upload on the desktop. The desktop rejects remote overwrite requests and certain ambiguous inputs. Review even a single return key against the visible terminal because it can submit earlier text. A local approval cannot guarantee that an arbitrary script is safe.
+On Mac, select **Account** to open the Omnix sign-in page in your default browser. Choose Google or verify an existing account by email code. If you close the tab, select **Account → Reopen Sign-In Page** while sign-in is pending. After verification, Omux returns to the foreground. **Create an account** opens registration in a separate tab. For Google, allow the Supabase callback `app.omux.desktop://auth/callback/*`. On Windows and Linux, use the email code under **Account**. A desktop account alone does not authorize a phone. Keep access view-only unless you need to send input.
 
-**Trusted Session** is optional for a phone paired in **Strict Mode**. In Mobile Access, select that phone and choose 15 minutes, 1 hour or 8 hours. On Mac, turn off Current workspace only before pairing for control. In the Omnix Android app, use your biometric or secure device lock to unlock. Returning from the background or five minutes of inactivity requires verification again. If unavailable, choose End trust now on the desktop to return to Strict Mode. Older clients still need desktop approval.
+On Mac, choose **Current Workspace Only** to limit which terminals a phone can reach. Select **View Only** to read output, **Strict Mode** to verify on the Mac every 30 minutes or **Approve Mode** for uninterrupted control until the timer ends. For either control mode choose a preset or enter 1–1,440 minutes. After expiry, use **Paired Phones** to restart control with Mac authentication. Agent approvals start off on restart.
 
-In the standalone Android and iPhone companions, choose **Queued questions** while Codex is waiting for an answer. Sending text types it into the current question. Use the return key to submit it. In a Trusted Session, unlock with biometrics and tap again to send. If the prompt changes, refresh before retrying. Strict Mode still asks for desktop approval.
+In the standalone Android and iPhone companions, choose **Queued questions** while Codex is waiting for an answer. Use biometrics to unlock terminal input and tap again to send. Press Return to submit. For command decisions, use Omux in the Omnix app.
 
-Trust allows commands as your desktop user across all open terminals. The biometric check is local to the Android app. A compromised phone could send commands during the grant. File uploads still require desktop review. Supported Codex command decisions can be made on the phone during a Trusted Session if you separately enable **Allow Codex approvals** on Mac or choose **Trust input and Codex command decisions** on Windows or Linux. Other permission and sign-in prompts stay on the computer. Shell text can perform sensitive actions that Omux cannot identify. Expiry or End trust now returns to per-action review. Revoke or disconnect to remove access entirely. Locking the desktop or quitting ends trust. Running jobs continue.
+A writable terminal runs commands with your desktop permissions. Limiting the workspace filters terminals and shared content. It does not sandbox shell commands. Biometric checks happen on the phone, so only pair a device you trust. On Mac, **Allow Agent Approvals** enables supported Codex command decisions. Sign-in and unsupported requests stay on the computer. **End Control Now** makes the phone read-only. Locking the Mac ends control and interrupts the connection. Revoke the pairing to remove access. Running jobs continue. On Windows and Linux, use **Trust input and Codex command decisions** for a trusted session.
 
 Standalone downloads use the in-app update mechanism. Managed builds use Microsoft Store or APT for updates. [Store and Debian packaging](Windows/README.md#managed-distribution)

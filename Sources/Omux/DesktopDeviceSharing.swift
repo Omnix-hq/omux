@@ -35,7 +35,7 @@ final class DesktopDeviceSharing {
                     let active = sessions.sessions.filter { session in
                         session.isRunning && (session.activity == .blocked || session.activity == .error) &&
                             session.attentionID != nil && host.devices.contains {
-                            !$0.access.readOnly && ($0.access.workspaceID == nil || $0.access.workspaceID == session.workspaceID)
+                            host.canControl($0) && ($0.access.workspaceID == nil || $0.access.workspaceID == session.workspaceID)
                         }
                     }
                     announced.formIntersection(active.compactMap(\.attentionID))
@@ -44,7 +44,7 @@ final class DesktopDeviceSharing {
                         guard let event = terminal.attentionID, !announced.contains(event),
                               sessions.sessions.contains(where: { $0.id == terminal.id && $0.attentionID == event }),
                               host.devices.contains(where: {
-                                  !$0.access.readOnly && ($0.access.workspaceID == nil || $0.access.workspaceID == terminal.workspaceID)
+                                  host.canControl($0) && ($0.access.workspaceID == nil || $0.access.workspaceID == terminal.workspaceID)
                               }) else { continue }
                         if (try? await directory.publishAttention(terminal, deviceID: id, token: session.accessToken)) != nil {
                             announced.insert(event)
