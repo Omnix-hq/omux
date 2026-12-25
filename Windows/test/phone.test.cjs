@@ -31,7 +31,10 @@ test('pair, verify proof, restrict view-only, revoke', {timeout:8000}, async t =
   assert.equal(Number(pin),expected);
   const device = await connect(result.pairingPort,Buffer.from(result.pairingKey,'base64'));
   const proof = crypto.sign('sha256',exporter(device,'device-proof',32),privateKey);
-  assert.equal((await send(device,'authenticate',proof)).accepted,true);
+  assert.equal(result.computerName, undefined);
+  const authentication = await send(device,'authenticate',proof);
+  assert.equal(authentication.accepted,true);
+  assert.equal(authentication.computerName,os.hostname().slice(0,120));
   assert.deepEqual((await send(device,'list')).sessions,[]);
   assert.ok((await send(device,'input', Buffer.from('x'))).error);
   const closed = once(device,'close');

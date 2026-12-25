@@ -90,6 +90,7 @@ import Testing
     let invitation = try #require(host.pairing(for: "127.0.0.1"))
     let credential = try await pair(first, to: invitation, on: host)
     let device = try #require(host.devices.first)
+    #expect(first.computerName == Host.current().localizedName.map { String($0.prefix(120)) })
     #expect(invitation.isInvitation && !credential.isInvitation)
     #expect(invitation.key != credential.key)
     #expect(host.pairing(for: "127.0.0.1") == nil)

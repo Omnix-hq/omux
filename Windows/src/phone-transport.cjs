@@ -2,6 +2,7 @@
 const tls = require('node:tls');
 const crypto = require('node:crypto');
 const net = require('node:net');
+const os = require('node:os');
 const cipher = 'ECDHE-PSK-CHACHA20-POLY1305';
 const tunnels = new Set();
 const identity = 'omux-mobile-v2';
@@ -113,7 +114,7 @@ async function start(host, ask, event) {
               invite.stop();
               event({ paired: true });
             }
-            return { accepted: true, viewOnly: approval.viewOnly };
+            return { accepted: true, viewOnly: approval.viewOnly, computerName: os.hostname().slice(0,120) };
           }
           if (approval.viewOnly && !['list','screen','reviewSnapshot'].includes(req.operation)) return { error: 'View-only access' };
           const response = await ask({ type: 'request', connection, request: req });

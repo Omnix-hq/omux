@@ -593,7 +593,11 @@ public final class RemoteSessionHost {
                         if route.access.agentApprovals { self.approvalDevices.insert(routeID) }
                     }
                     let locked = route.access.readOnly || (route.access.timed && self.currentGrant(routeID) == nil)
-                    try peer.send(RemoteReply(id: request.id, accepted: true, viewOnly: locked))
+                    var authenticated = RemoteReply(id: request.id, accepted: true, viewOnly: locked)
+                    #if os(macOS)
+                    authenticated.computerName = Host.current().localizedName.map { String($0.prefix(120)) }
+                    #endif
+                    try peer.send(authenticated)
                     authenticationTimeout.cancel()
                     self.connected.insert(id)
                     self.clientCount = self.connected.count
