@@ -715,6 +715,7 @@
         await terminalReplay.restore(pane.terminal, shell, target, isCurrent);
         if (!isCurrent()) return;
         pane.replaying = false;
+        pane.refreshApproval();
       }
       pane.terminal.options.disableStdin = false;
       // Live output may arrive before the start reply or while xterm parses history.
@@ -737,6 +738,7 @@
       pane.replaying = false;
       sessions.delete(id);
       pane.session = null;
+      pane.clearRequest();
       paneStatus(pane, 'error', error.message.replace(/^.*?Error: /, ''));
     }
   }
@@ -879,13 +881,10 @@
     });
     pane.usePowerShell.hidden = true;
     const state = codexStatus();
-    let displayedApproval=false, explicitApproval=false;
-    pane.pendingApproval = () => explicitApproval || displayedApproval;
-    const screen = () => {
-      const buffer = terminal.buffer.active;
-      return Array.from({length:terminal.rows}, (_,index) =>
-        buffer.getLine(buffer.baseY + index)?.translateToString(true) ?? '');
-    };
+    let displayedApproval=false;
+    pane.pendingApproval = () => !!pane.session && !pane.replaying &&
+      (state.snapshot().codexAction==='permission' || displayedApproval);
+    const screen = () => promptRows(terminal);
     let review;
     const explain = button('Explain', async () => {
       if (explain.hidden || review) return;
@@ -932,13 +931,17 @@
       explain.hidden = !pane.pendingApproval() && !terminal.hasSelection();
       syncExplain();
     };
-    terminal.onWriteParsed(() => {
-      const shown=!!pane.session && !pane.replaying && state.awaitingPrompt() && visibleApproval(screen());
-      if (displayedApproval===shown) return;
-      displayedApproval=shown;
+    // Restoring an outstanding request should restore its badge, without ringing a fresh alert.
+    pane.refreshApproval = () => {
+      displayedApproval=!!pane.session && !pane.replaying && state.awaitingPrompt() && visibleApproval(screen());
       updateExplain();
       updateStatuses();
-    });
+    };
+    const refreshPrompt = () => {
+      if (!pane.replaying && (displayedApproval || state.awaitingPrompt())) pane.refreshApproval();
+    };
+    terminal.onWriteParsed(refreshPrompt);
+    terminal.onResize(refreshPrompt);
     terminal.onSelectionChange(updateExplain);
     updateExplain();
     header.append(title, paneMessage, pane.retry, pane.usePowerShell, explain, close);
@@ -965,8 +968,10 @@
       const last = state.snapshot().attentionID;
       state.update(kind,value);
       const next = state.snapshot();
-      explicitApproval=!pane.replaying && next.codexAction==='permission';
-      if (!state.awaitingPrompt()) displayedApproval=false;
+      if (displayedApproval && !state.awaitingPrompt()) {
+        displayedApproval=false;
+        updateStatuses();
+      }
       updateExplain();
       if (last === next.attentionID) return;
       review?.close();
@@ -1193,10 +1198,13 @@
 
   function updateStatuses() {
     if (!workspace) return;
+    let unread = 0;
     workspace.tabs.forEach((tab, index) => {
       const select = tabs.children[index]?.firstElementChild;
       if (!select) return;
       const models = leaves(tab.tree);
+      // An acknowledged or restored approval can still need a decision without a new notification.
+      if (models.some(model => panes.get(model.id)?.attention)) unread++;
       const pending = models.filter(model => panes.get(model.id)?.pendingApproval()).length;
       const states = models.map(model => {
         const pane = panes.get(model.id);
@@ -1217,7 +1225,6 @@
         select.setAttribute('aria-label', select.title + ', ' + activity.textContent);
       }
     });
-    const unread = tabs.querySelectorAll('[data-status="Attention"]').length;
     byId('bell').classList.toggle('unread', unread > 0);
     byId('bell').title = unread ? 'Notifications · ' + unread + ' unread' : 'Notifications';
     byId('bell').setAttribute('aria-label', byId('bell').title);

@@ -5,6 +5,16 @@ import Testing
 @testable import Omux
 
 @MainActor
+@Test func mobileComputerNameUsesTheAndroidLimitAndFallsBackForBlankNames() {
+    #expect(RemoteSessionHost.displayName(nil) == "Mac")
+    #expect(RemoteSessionHost.displayName(" \n\u{202e}") == "Mac")
+    #expect(RemoteSessionHost.displayName(" Desk\nTop ") == "DeskTop")
+    let prefix = String(repeating: "a", count: 119)
+    #expect(RemoteSessionHost.displayName(prefix + "😀") == prefix)
+    #expect(RemoteSessionHost.displayName(String(repeating: "😀", count: 61)).utf16.count == 120)
+}
+
+@MainActor
 @Test func idleRemotePeerStaysConnectedAndStillTimesOutAnIncompleteFrame() async throws {
     @MainActor
     final class PeerState {
@@ -90,7 +100,7 @@ import Testing
     let invitation = try #require(host.pairing(for: "127.0.0.1"))
     let credential = try await pair(first, to: invitation, on: host)
     let device = try #require(host.devices.first)
-    #expect(first.computerName == Host.current().localizedName.map { String($0.prefix(120)) })
+    #expect(first.computerName == RemoteSessionHost.localComputerName)
     #expect(invitation.isInvitation && !credential.isInvitation)
     #expect(invitation.key != credential.key)
     #expect(host.pairing(for: "127.0.0.1") == nil)

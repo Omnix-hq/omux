@@ -9,12 +9,22 @@ function account(userData, safeStorage, shell, project, http = fetch) {
   function secure() {
     return safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend?.() !== 'basic_text');
   }
+  function persist(candidate) {
+    if (!secure()) throw Error();
+    const bytes=safeStorage.encryptString(JSON.stringify(candidate));
+    const temporary=file+'.'+crypto.randomUUID()+'.tmp';
+    try {
+      fs.writeFileSync(temporary,bytes,{mode:0o600,flag:'wx'});
+      fs.renameSync(temporary,file);
+    } catch (error) {
+      try { fs.unlinkSync(temporary); } catch {}
+      throw error;
+    }
+  }
   function save() {
     if (!session) return;
     dirty = true;
-    if (!secure()) throw Error();
-    fs.writeFileSync(file+'.tmp',safeStorage.encryptString(JSON.stringify(session)), {mode:0o600});
-    fs.renameSync(file+'.tmp',file);
+    persist(session);
     dirty = false;
     issue = '';
   }
@@ -37,9 +47,19 @@ function account(userData, safeStorage, shell, project, http = fetch) {
         return;
       }
       if (verifying && (verifying !== session || data.user.id !== verifying.user)) return false;
-      session = {user:data.user.id,refresh:data.refresh_token, access:data.access_token, expires:Date.now()+data.expires_in*1000,
+      const candidate = {user:data.user.id,refresh:data.refresh_token, access:data.access_token, expires:Date.now()+data.expires_in*1000,
         name:data.user.email || data.user.id};
-      save();
+      if (verifying) {
+        // A checkpoint is optional for the existing login. Commit it only after durable storage succeeds.
+        persist(candidate);
+        session=candidate;
+        dirty=false;
+        issue='';
+      } else {
+        // A refresh may have rotated the old token. Keep the replacement for save retries.
+        session=candidate;
+        save();
+      }
       return true;
     })().catch(() => {
       // A failed checkpoint leaves the paired phone read-only and the prior login intact.

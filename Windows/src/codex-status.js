@@ -33,6 +33,18 @@ function codexStatus() {
   };
 }
 
+// Join only xterm soft wraps. A hard newline separates prompt fields.
+function promptRows(terminal) {
+  const buffer=terminal.buffer.active;
+  const lines=[];
+  for (let row=0;row<terminal.rows;row++) {
+    const line=buffer.getLine(buffer.baseY+row);
+    if (line?.isWrapped && lines.length) lines[lines.length-1]+=line.translateToString(false);
+    else lines.push(line?.translateToString(false) ?? '');
+  }
+  return lines.map(line=>line.trimEnd());
+}
+
 // Text can flag a local review, never authorize a remote permission decision.
 function visibleApproval(lines) {
   const rows=lines.map(row=>row.trim()).filter(Boolean);
@@ -44,4 +56,4 @@ function visibleApproval(lines) {
     /^[›>]?\s*\d+\. No, (?:continue without running it \(n\)|and tell Codex what to do differently \(esc\))$/.test(line));
 }
 
-if (typeof module !== 'undefined') module.exports = {codexStatus,visibleApproval};
+if (typeof module !== 'undefined') module.exports = {codexStatus,visibleApproval,promptRows};

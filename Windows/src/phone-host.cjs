@@ -6,6 +6,7 @@ const {fork,spawn} = require('node:child_process');
 const {createInterface} = require('node:readline');
 const {uploads} = require('./phone-files.cjs');
 const {account} = require('./account.cjs');
+const {visibleApproval,promptRows} = require('./codex-status.js');
 
 const linux = process.platform === 'linux';
 function addresses() {
@@ -74,7 +75,7 @@ function phoneHost({window,dialog,userData,terminals,folder,layout}, runtime=req
     const entry=codex.get(id);
     const info=entry?.status.snapshot() ?? {};
     if (entry?.status.awaitingPrompt() && !entry.pending &&
-        require('./codex-status.js').visibleApproval(approvalLines(entry))) info.requiresMacReview=true;
+        visibleApproval(promptRows(entry.parser))) info.requiresMacReview=true;
     return info;
   };
   function resizeTerminal(id,cols,rows) {

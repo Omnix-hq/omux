@@ -27,6 +27,7 @@ const mobileScreen = (() => {
     const buffer=terminal.buffer.active;
     const theme=terminal.options.theme ?? {};
     const ink=rgb(theme.foreground,0xffffff), paper=rgb(theme.background,0);
+    const brightBold=terminal.options.drawBoldTextInBrightColors;
     const lines=[], runs=[];
     let offset=0;
     const cell=buffer.getNullCell();
@@ -36,17 +37,21 @@ const mobileScreen = (() => {
       for (let col=0;line && col<line.length;col++) {
         if (!line.getCell(col,cell) || !cell.getWidth()) continue;
         const chars=cell.isInvisible() ? ' '.repeat(cell.getWidth()) : cell.getChars() || ' ';
-        if (styled && runs.length<1800) {
+        if (styled) {
+          const inverse=cell.isInverse();
+          const fgIndex=inverse ? cell.getBgColor() : cell.getFgColor();
+          const indexed=inverse ? cell.isBgPalette() : cell.isFgPalette();
           let fg=cell.isFgDefault()?ink:cell.isFgRGB()?cell.getFgColor():palette(cell.getFgColor(),theme);
           let bg=cell.isBgDefault()?paper:cell.isBgRGB()?cell.getBgColor():palette(cell.getBgColor(),theme);
-          if (cell.isInverse()) [fg,bg]=[bg,fg];
+          if (inverse) [fg,bg]=[bg,fg];
+          if (indexed && brightBold && cell.isBold() && fgIndex<8) fg=palette(fgIndex+8,theme);
           const style=(cell.isBold()?1:0)|(cell.isUnderline()?2:0)|(cell.isItalic()?64:0)|(cell.isStrikethrough()?128:0);
           if (fg!==ink || bg!==paper || style) {
             const start=offset+text.length;
             const last=runs.at(-1);
             if (last && last.offset+last.length===start && last.foreground===fg && last.background===bg && last.style===style)
               last.length+=chars.length;
-            else runs.push({offset:start,length:chars.length,foreground:fg,background:bg,style});
+            else if (runs.length<1800) runs.push({offset:start,length:chars.length,foreground:fg,background:bg,style});
           }
         }
         text+=chars;

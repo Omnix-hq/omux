@@ -7,6 +7,26 @@ import OSLog
 @MainActor
 @Observable
 public final class RemoteSessionHost {
+    #if os(macOS)
+    public static var localComputerName: String {
+        displayName(Host.current().localizedName)
+    }
+
+    static func displayName(_ name: String?) -> String {
+        let excluded = CharacterSet.controlCharacters.union(.newlines)
+        let clean = (name ?? "").components(separatedBy: excluded).joined().trimmingCharacters(in: .whitespaces)
+        var result = ""
+        var length = 0
+        // Android limits names by UTF-16 length. Keep complete characters at the boundary.
+        for character in clean {
+            length += character.utf16.count
+            guard length <= 120 else { break }
+            result.append(character)
+        }
+        return result.isEmpty ? "Mac" : result.trimmingCharacters(in: .whitespaces)
+    }
+    #endif
+
     public struct Access: Equatable, Sendable {
         public let workspaceID: UUID?
         public enum Mode: String, CaseIterable, Sendable {
@@ -595,7 +615,7 @@ public final class RemoteSessionHost {
                     let locked = route.access.readOnly || (route.access.timed && self.currentGrant(routeID) == nil)
                     var authenticated = RemoteReply(id: request.id, accepted: true, viewOnly: locked)
                     #if os(macOS)
-                    authenticated.computerName = Host.current().localizedName.map { String($0.prefix(120)) }
+                    authenticated.computerName = Self.localComputerName
                     #endif
                     try peer.send(authenticated)
                     authenticationTimeout.cancel()

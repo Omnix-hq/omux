@@ -239,3 +239,53 @@ test('renderer replies are bound to a live pane and are rechecked after asynchro
   assert.ok((await read('one')).error);
   assert.equal(calls,2);
 });
+
+test('a failed checkpoint save preserves both the login and the paused pairing',async t=>{
+  const {auth,action,pair,request,advance,dir}=fixture(t);
+  const file=path.join(dir,'account.bin');
+  const original=JSON.stringify({name:'test@example.org',user:'person',access:'original',expires:Date.now()+3600000});
+  fs.writeFileSync(file,original);
+  let fail=true;
+  const login=account(dir,{isEncryptionAvailable:()=>true,getSelectedStorageBackend:()=> 'gnome_libsecret',
+    decryptString:bytes=>bytes.toString(),encryptString:text=>{
+      if (fail) throw Error('Storage unavailable');
+      return Buffer.from(text);
+    }},{},{url:'https://example.invalid',publicKey:'test'},async url=>url.endsWith('/otp')
+      ? Response.json({}) : Response.json({access_token:'new',refresh_token:'r',expires_in:3600,
+        user:{id:'person',email:'updated@example.org'}}));
+  Object.assign(auth,login);
+  await pair();
+  advance(30);
+  await action('sendCheck');
+  await assert.rejects(action('verifyControl','123456'),/Verification failed/);
+  const paused=await action('state');
+  assert.ok(paused.paired && paused.paused && paused.viewOnly);
+  assert.equal(paused.account.name,'test@example.org');
+  assert.equal(paused.account.issue,'');
+  assert.equal((await request('list')).trustedSession,undefined);
+  fail=false;
+  await login.finish();
+  assert.equal(fs.readFileSync(file,'utf8'),original);
+  await action('sendCheck');
+  await action('verifyControl','123456');
+  assert.equal((await action('state')).viewOnly,false);
+  assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).access,'new');
+});
+
+test('narrow terminal soft wraps keep a title-only approval local and visible',async t=>{
+  const {Terminal}=require('@xterm/xterm');
+  const {promptRows}=require('../src/codex-status.js');
+  const terminal=new Terminal({cols:25,rows:22});
+  t.after(()=>terminal.dispose());
+  const text='\x1b]0;[ . ] Action Required | Codex\x07'+prompt.join('\r\n');
+  await new Promise(resolve=>terminal.write(text,resolve));
+  assert.ok(visibleApproval(promptRows(terminal)));
+  const {desktop,request,pair}=fixture(t);
+  await pair({agentApprovals:true});
+  desktop.resizeTerminal('one',25,22);
+  await desktop.observeOutput('one',text);
+  const list=await request('list');
+  assert.equal(list.sessions[0].requiresMacReview,true);
+  assert.equal(list.sessions[0].canApproveCodexPermission,undefined);
+  assert.ok((await request('input',{...input,trustedSession:list.trustedSession})).error);
+});

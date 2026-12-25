@@ -304,3 +304,12 @@ test('an authenticated reconnect restores the same timed grant and only live soc
   assert.equal(last.viewOnly,true);
   assert.equal(last.trustedSession,undefined);
 });
+
+test('authenticated computer labels fit Android without splitting a surrogate pair',()=>{
+  const {computerName}=require('../src/phone-transport.cjs');
+  const prefix='a'.repeat(119);
+  assert.equal(computerName(prefix+'😀'),prefix);
+  assert.equal(computerName('😀'.repeat(61)),'😀'.repeat(60));
+  assert.equal(computerName(' \r\n\u202e'),'Computer');
+  assert.equal(computerName(' Work\u2028station '),'Workstation');
+});
