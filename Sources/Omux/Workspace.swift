@@ -40,7 +40,7 @@ struct WorkspaceSidebarContents {
                 || workspace.sidebar.log.first.map { $0.level == .error || $0.level == .warning } == true
                 || workspace.tree.panes.flatMap(\.tabs).contains { tab in
                     if case .terminal(let terminal) = tab.content {
-                        return terminal.activity == .blocked || terminal.activity == .error
+                        return terminal.needsApproval || terminal.activity == .blocked || terminal.activity == .error
                     }
                     return false
                 }
@@ -306,6 +306,13 @@ final class Workspace: Identifiable {
     @ObservationIgnored private var cachedDirectory: URL?
     @ObservationIgnored private var cachedRepository: String?
     @ObservationIgnored private var cachedBranch: String?
+
+    var pendingApprovalCount: Int {
+        tree.panes.flatMap(\.tabs).count { tab in
+            guard case .terminal(let session) = tab.content else { return false }
+            return session.needsApproval
+        }
+    }
 
     var sidebarFolder: URL {
         if connection == nil, case .terminal(let terminal) = focusedPane.active.content {

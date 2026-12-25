@@ -1,44 +1,33 @@
 import AppKit
 import CoreImage.CIFilterBuiltins
 import Darwin
+import LocalAuthentication
 import OmuxSessions
 import SwiftUI
 
 struct MobileAccessModeGuide: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            mode("View Only", detail: "See terminal output without sending input or uploading files.")
-            mode("Strict Mode", detail: "Approve each input or upload on this Mac. Turn off Current workspace only to pair in this mode.")
-            mode("Trusted Session", detail: "Allow input for 15 minutes, 1 hour, or 8 hours. Turn on Codex approvals separately to review supported commands on your phone.")
-        }
-    }
+    var mode: RemoteSessionHost.Access.Mode = .viewOnly
 
-    private func mode(_ title: LocalizedStringKey, detail: LocalizedStringKey) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).fontWeight(.semibold)
-            Text(detail).foregroundStyle(.secondary)
+    var body: some View {
+        Group {
+            switch mode {
+            case .viewOnly:
+                Text("Read terminal output only. This phone can’t type, upload files or approve commands.")
+            case .strict:
+                Text("Unlock your phone with biometrics to control terminals. Verify on this Mac every 30 minutes to keep working.")
+            case .approve:
+                Text("Unlock your phone with biometrics for full terminal control until the timer ends. No repeat Mac checks.")
+            }
         }
+        .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
 
 struct MobileAccessView: View {
-    private enum TrustDuration: Int, CaseIterable {
-        case fifteenMinutes = 15, oneHour = 60, eightHours = 480
-
-        var title: String {
-            switch self {
-            case .fifteenMinutes: "15 minutes"
-            case .oneHour: "1 hour"
-            case .eightHours: "8 hours"
-            }
-        }
-    }
-
-    private struct TrustRequest {
-        let authorization: RemoteSessionHost.TrustRequest
-        let duration: TrustDuration
-    }
+    private typealias Access = RemoteSessionHost.Access
+    private enum Section { case pair, phones, tailscale }
+    @ViewState private var section = Section.pair
 
     @Environment(EmbeddedNetwork.self) private var network
     let host: RemoteSessionHost
@@ -54,12 +43,102 @@ struct MobileAccessView: View {
     @ViewState private var confirmationCode = ""
     @ViewState private var qr: NSImage?
     @ViewState private var currentWorkspaceOnly = true
-    @ViewState private var readOnly = true
-    @ViewState private var trustRequest: TrustRequest?
+    @ViewState private var mode = Access.Mode.viewOnly
+    @ViewState private var duration = 60
+    @ViewState private var customMinutes = "90"
+    @ViewState private var agentApprovals = false
+    @ViewState private var verifying: UUID?
+    @ViewState private var verificationFailed: UUID?
 
-    private var pendingTrustRequest: TrustRequest? {
-        guard let trustRequest, host.isPendingTrust(trustRequest.authorization) else { return nil }
-        return trustRequest
+    private var minutes: Int { duration == 0 ? Int(customMinutes) ?? 0 : duration }
+
+    private var modeControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("Current Workspace Only", isOn: $currentWorkspaceOnly)
+            Picker("Access", selection: $mode) {
+                ForEach(Access.Mode.allCases, id: \.self) { option in
+                    Text(option.rawValue).tag(option)
+                }
+            }.pickerStyle(.segmented).labelsHidden().accessibilityLabel("Access mode")
+            MobileAccessModeGuide(mode: mode)
+            if mode != .viewOnly {
+                Picker("Duration", selection: $duration) {
+                    Text("15 minutes").tag(15)
+                    Text("1 hour").tag(60)
+                    Text("8 hours").tag(480)
+                    Text("10 hours").tag(600)
+                    Text("12 hours").tag(720)
+                    Text("Custom…").tag(0)
+                }
+                if duration == 0 {
+                    HStack {
+                        TextField("Minutes", text: $customMinutes).frame(width: 75)
+                        Text("minutes (1–1,440)").foregroundStyle(.secondary)
+                    }
+                }
+                Toggle("Allow Agent Approvals", isOn: $agentApprovals)
+                Text("Allow this phone to approve or deny supported Codex commands. Terminal commands run as you, even with this switch off.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onChange(of: mode) { _, _ in agentApprovals = false }
+    }
+
+    private func pairedPhone(_ device: RemoteSessionHost.Device) -> some View {
+        let id = device.id
+        let scope = device.access.workspaceID == nil ? "All workspaces" : "One workspace"
+        return HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Phone paired \(device.pairedAt.formatted(date: .omitted, time: .shortened))")
+                    .fontWeight(.medium)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let end = host.sessionEnd(id), let mode = device.access.mode {
+                            Text("\(mode.rawValue) · \(scope)").foregroundStyle(.secondary)
+                            Text("Ends \(end.formatted(date: .abbreviated, time: .shortened))")
+                            if host.needsVerification(id) {
+                                Button("Verify on This Mac") { verify(id) }
+                                    .buttonStyle(.borderedProminent).disabled(verifying != nil)
+                                if verificationFailed == id { Text("Verification failed. Control is paused.") }
+                            } else if let check = host.nextCheck(id) {
+                                Text("Verify again at \(check.formatted(date: .omitted, time: .shortened))")
+                            }
+                            Toggle("Allow Agent Approvals", isOn: Binding(
+                                get: { host.approvalDevices.contains(id) },
+                                set: { host.setCodexApprovals($0, for: id) }
+                            ))
+                            Button("End Control Now") { host.endTrust(id) }
+                        } else {
+                            Text("View Only · \(scope)").foregroundStyle(.secondary)
+                            if !device.access.readOnly, let mode = device.access.mode {
+                                Button("Restart \(mode.rawValue) for \(device.access.minutes) min") {
+                                    verify(id, restart: true)
+                                }.disabled(verifying != nil || !host.isAvailable)
+                                if verificationFailed == id { Text("Control remains off.") }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer()
+            Button("Revoke", role: .destructive) { host.revoke(id) }
+        }
+    }
+
+    private func verify(_ id: UUID, restart: Bool = false) {
+        verifying = id
+        verificationFailed = nil
+        Task {
+            let reason = restart ? "Restart terminal control for this paired phone using its original timer."
+                : "Continue Strict Mode for this paired phone for up to 30 minutes."
+            let authenticate: @MainActor () async -> Bool = {
+                (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
+            }
+            let verified = restart ? await host.restartControl(id, authenticate: authenticate)
+                : await host.verifyOnMac(id, authenticate: authenticate)
+            verifying = nil
+            if !verified { verificationFailed = id }
+        }
     }
 
     private var address: String {
@@ -77,109 +156,18 @@ struct MobileAccessView: View {
             } else if host.enabled, account.identity != nil {
                 Text("Updating your Omnix device list…").foregroundStyle(.secondary)
             }
-            if host.enabled {
-                Text("Pair a Phone")
-                    .font(.headline)
-                Text("Invitations expire after two minutes. Confirm the code shown on your phone.")
-                    .foregroundStyle(.secondary)
-                Picker("Network", selection: Binding(get: { address }, set: { selectedAddress = $0 })) {
-                    if !address.isEmpty, !addresses.contains(address) {
-                        Text("Previously selected network is unavailable").tag(address)
-                    }
-                    ForEach(addresses, id: \.self) { value in
-                        Text("\(value == host.embeddedAddress ? "Built-in Tailscale" : Self.isPrivateTunnelAddress(value) ? "Tailscale" : "Local network") · \(value)").tag(value)
-                    }
-                    if addresses.isEmpty { Text("No available network").tag("") }
+            if section == .tailscale {
+                tailscaleSettings
+            } else if host.enabled && section == .phones {
+                if host.devices.isEmpty {
+                    Text("No paired phones. Choose Pair a Phone to get started.").foregroundStyle(.secondary)
                 }
-                .disabled(host.approvedAddress != nil)
-                Text(Self.isPrivateTunnelAddress(address)
-                     ? "Use Tailscale on both devices to connect from another network."
-                     : "This network works on the same Wi-Fi. Choose Tailscale to connect from elsewhere.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Toggle("Current workspace only", isOn: $currentWorkspaceOnly)
-                    .disabled(host.starting || host.invitationPort != nil)
-                if currentWorkspaceOnly {
-                    Text("Phones paired to one workspace have view-only access.").foregroundStyle(.secondary)
-                } else {
-                    Picker("Access", selection: $readOnly) {
-                        Text("View Only").tag(true)
-                        Text("Strict Mode").tag(false)
-                    }.pickerStyle(.segmented)
-                        .disabled(host.starting || host.invitationPort != nil)
+                ForEach(host.devices) { device in
+                    pairedPhone(device)
+                    Divider()
                 }
-                MobileAccessModeGuide()
-                if host.starting {
-                    ProgressView("Creating invitation…").controlSize(.small)
-                } else if host.invitationPort == nil {
-                    Button("Create Invitation") {
-                        host.issueInvitation(access: .init(workspaceID: currentWorkspaceOnly ? workspaceID : nil,
-                                                           readOnly: readOnly), address: address)
-                    }.buttonStyle(.borderedProminent).disabled(!addresses.contains(address))
-                }
-                if host.waitingForApproval {
-                    TextField("Code shown on your phone", text: $confirmationCode)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { confirm() }
-                    HStack {
-                        Button("Confirm Phone") { confirm() }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(confirmationCode.utf8.count != 6)
-                        Button("Cancel Invitation") { host.cancelInvitation() }
-                    }
-                } else if host.invitationPort != nil {
-                    HStack(alignment: .center, spacing: 15) {
-                        if let qr {
-                            Image(nsImage: qr)
-                                .interpolation(.none)
-                                .resizable()
-                                .scaledToFit()
-                                .padding(10)
-                                .frame(width: 158, height: 158)
-                                .background(.white, in: RoundedRectangle(cornerRadius: 6))
-                                .accessibilityLabel("Mobile pairing QR code")
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            Button(copied ? "Copied" : "Copy Pairing Link") { copyLink() }.disabled(pairing == nil)
-                            Button("Cancel Invitation") { host.cancelInvitation() }
-                        }
-                    }
-                }
-                if !host.devices.isEmpty {
-                    Text("Paired Phones").font(.headline)
-                    ForEach(host.devices) { device in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text("Phone paired \(device.pairedAt.formatted(date: .omitted, time: .shortened))")
-                                Text("\(device.access.readOnly ? "View Only" : (host.trustedUntil(device.id) == nil ? "Strict Mode" : "Trusted Session")) · \(device.access.workspaceID == nil ? "All workspaces" : "One workspace")")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                if !device.access.readOnly {
-                                    if let end = host.trustedUntil(device.id) {
-                                        Text("Until \(end.formatted(date: .omitted, time: .shortened)) · All terminals")
-                                        Button("End trust now") { host.endTrust(device.id) }
-                                    } else {
-                                        Menu("Start Trusted Session") {
-                                            ForEach(TrustDuration.allCases, id: \.self) { duration in
-                                                Button(duration.title) {
-                                                    if let authorization = host.prepareTrust(device.id, minutes: duration.rawValue) {
-                                                        trustRequest = TrustRequest(authorization: authorization, duration: duration)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Toggle("Allow Codex approvals", isOn: Binding(
-                                        get: { host.approvalDevices.contains(device.id) },
-                                        set: { host.setCodexApprovals($0, for: device.id) }
-                                    ))
-                                    .help("During a Trusted Session, this phone can allow or deny supported Codex commands without another Mac prompt.")
-                                }
-                            }
-                            Spacer()
-                            Button("Revoke", role: .destructive) { host.revoke(device.id) }
-                        }
-                    }
-                }
+            } else if host.enabled {
+                pairingSettings
             } else {
                 Text(account.identity == nil
                      ? "Sign in to Omnix from Account before enabling mobile access."
@@ -188,6 +176,7 @@ struct MobileAccessView: View {
                 Button("Enable Mobile Access") {
                     refreshAddresses()
                     host.start()
+                    section = .pair
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -195,11 +184,91 @@ struct MobileAccessView: View {
             if let error = host.error {
                 Text(error).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var pairingSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Invitations expire after two minutes. Confirm the code shown on your phone.")
+                .foregroundStyle(.secondary)
+            Picker("Network", selection: Binding(get: { address }, set: { selectedAddress = $0 })) {
+                if !address.isEmpty, !addresses.contains(address) {
+                    Text("Previously selected network is unavailable").tag(address)
+                }
+                ForEach(addresses, id: \.self) { value in
+                    Text("\(value == host.embeddedAddress ? "Built-in Tailscale" : Self.isPrivateTunnelAddress(value) ? "Tailscale" : "Local network") · \(value)").tag(value)
+                }
+                if addresses.isEmpty { Text("No available network").tag("") }
+            }
+            .disabled(host.approvedAddress != nil)
+            Text(Self.isPrivateTunnelAddress(address)
+                 ? "Use Tailscale on both devices to connect from another network."
+                 : "This network works on the same Wi-Fi. Choose Tailscale to connect from elsewhere.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let invitation = host.invitationAccess {
+                Text("\(invitation.mode?.rawValue ?? "View Only") · \(invitation.workspaceID == nil ? "All workspaces" : "One workspace")")
+                    .fontWeight(.medium)
+                if !invitation.readOnly {
+                    Text("\(invitation.minutes) minutes · Agent approvals \(invitation.agentApprovals ? "on" : "off")")
+                }
+            } else {
+                modeControls
+            }
+            if host.starting {
+                ProgressView("Creating invitation…").controlSize(.small)
+            } else if host.invitationPort == nil {
+                Button("Create Invitation") {
+                    host.issueInvitation(access: .init(workspaceID: currentWorkspaceOnly ? workspaceID : nil,
+                                                       mode: mode, minutes: minutes,
+                                                       agentApprovals: agentApprovals), address: address)
+                    agentApprovals = false
+                }.buttonStyle(.borderedProminent).disabled(!addresses.contains(address) || (mode != .viewOnly && !Access.durationRange.contains(minutes)))
+            }
+            if host.waitingForApproval {
+                TextField("Code shown on your phone", text: $confirmationCode)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { confirm() }
+                HStack {
+                    Button("Confirm Phone") { confirm() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(confirmationCode.utf8.count != 6)
+                    Button("Cancel Invitation") { host.cancelInvitation() }
+                }
+            } else if host.invitationPort != nil {
+                HStack(alignment: .center, spacing: 15) {
+                    if let qr {
+                        Image(nsImage: qr)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(10)
+                            .frame(width: 158, height: 158)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 6))
+                            .accessibilityLabel("Mobile pairing QR code")
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button(copied ? "Copied" : "Copy Pairing Link") { copyLink() }.disabled(pairing == nil)
+                        Button("Cancel Invitation") { host.cancelInvitation() }
+                    }
+                }
+            }
+        }
+    }
+
+    private var tailscaleSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let installed = FileManager.default.isExecutableFile(atPath: "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+            Toggle("Connect installed Tailscale while Omux is open", isOn: $connectTailscale)
+                .disabled(!connectTailscale && (!installed || network.running || follow))
+            Text(installed ? "Omux disconnects on quit only if it started the connection." : "Install Tailscale on this Mac to use this option.")
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle("Built-in Tailscale while Omux is open", isOn: $follow)
+                .disabled(!follow && (!network.available || connectTailscale || host.approvedAddress != nil))
+            Text(network.available ? "Uses a private connection for Omux. Choose before creating an invitation." : "This build does not include the private network helper.")
+                .font(.caption).foregroundStyle(.secondary)
             if network.available {
-                Toggle("Built-in Tailscale while Omux is open", isOn: $follow)
-                    .disabled(connectTailscale || (!follow && host.approvedAddress != nil))
-                Text("Connects omux-mac on launch. Only Omux uses this private connection. Pairing still requires Mobile Access.")
-                    .font(.caption).foregroundStyle(.secondary)
                 if !network.status.isEmpty { Text(network.status).font(.caption) }
                 if network.running {
                     HStack {
@@ -212,27 +281,36 @@ struct MobileAccessView: View {
                     Button("Start Built-in Tailscale…") { network.start(host) }
                 }
             }
-            if FileManager.default.fileExists(atPath: "/Applications/Tailscale.app") || connectTailscale {
-                Toggle("Connect installed Tailscale while Omux is open", isOn: $connectTailscale)
-                    .disabled(network.running || follow)
-                    .help("Omux disconnects Tailscale when it quits if Omux started the connection.")
-            }
-            if !network.available && !addresses.contains(where: Self.isPrivateTunnelAddress) {
+            if !installed {
                 Link("Set Up Tailscale for Access Away from Home",
                      destination: URL(string: "https://tailscale.com/docs/install/mac")!)
                     .font(.caption)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Mobile Access").font(.title2.weight(.semibold))
+            Picker("Mobile access settings", selection: $section) {
+                Text("Pair a Phone").tag(Section.pair)
+                Text("Paired Phones (\(host.devices.count))").tag(Section.phones)
+                Text("Tailscale").tag(Section.tailscale)
+            }
+            .labelsHidden().pickerStyle(.segmented)
+            .onAppear {
+                if host.invitationAccess == nil && host.devices.contains(where: { host.needsVerification($0.id) }) {
+                    section = .phones
+                }
+            }
+            .onChange(of: host.devices.count) { old, new in
+                if new > old { section = .phones }
+                if new == 0 && section == .phones { section = .pair }
+            }
             ScrollView {
                 accessSettings.padding(.horizontal, 2)
             }
-            .frame(height: min(490, (NSScreen.main?.visibleFrame.height ?? 760) - 210))
+            .frame(height: min(485, (NSScreen.main?.visibleFrame.height ?? 760) - 210))
             Divider()
             HStack {
                 if host.enabled {
@@ -246,19 +324,6 @@ struct MobileAccessView: View {
         }
         .padding(22)
         .frame(width: 440)
-        .alert("Start Trusted Session?", isPresented: Binding(
-            get: { pendingTrustRequest != nil },
-            set: { if !$0 { trustRequest = nil } }
-        ), presenting: pendingTrustRequest) { request in
-            Button("Start for \(request.duration.title)") {
-                host.confirmTrust(request.authorization)
-            }
-            Button("Cancel", role: .cancel) {
-                host.cancelTrust(request.authorization)
-            }
-        } message: { request in
-            Text("For \(request.duration.title), this phone can run commands as you in all terminals without asking each time. With Allow Codex approvals enabled, supported command decisions also go through on the phone. Uploads and other permission prompts still require Mac approval.")
-        }
         .task {
             while !Task.isCancelled {
                 refreshAddresses()
@@ -266,9 +331,6 @@ struct MobileAccessView: View {
             }
         }
         .onChange(of: host.embeddedAddress) { _, _ in refreshAddresses() }
-        .onDisappear {
-            if let trustRequest { host.cancelTrust(trustRequest.authorization) }
-        }
         .onChange(of: pairing?.link, initial: true) { _, link in
             qr = link.flatMap(Self.makeQR)
             copied = false

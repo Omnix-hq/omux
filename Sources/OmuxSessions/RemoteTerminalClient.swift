@@ -13,6 +13,7 @@ public final class RemoteTerminalClient {
     private var deviceKey: P256.Signing.PrivateKey?
     private var connecting = false
     public private(set) var isViewOnly = true
+    public private(set) var accessNotice: String?
     public private(set) var trustedSession: UUID?
     public var onDisconnect: ((any Error) -> Void)?
 
@@ -153,6 +154,8 @@ public final class RemoteTerminalClient {
     public func sessions() async throws -> [TerminalSessionInfo] {
         let reply = try await request(.list)
         guard let sessions = reply.sessions else { throw RemoteSessionError.invalidMessage }
+        isViewOnly = reply.viewOnly ?? isViewOnly
+        accessNotice = reply.accessNotice
         trustedSession = reply.trustedSession
         return sessions
     }

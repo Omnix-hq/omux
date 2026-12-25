@@ -106,6 +106,7 @@ struct RemoteReply: Codable {
     var pairingPort: UInt16?
     var pairingKey: Data?
     var viewOnly: Bool?
+    var accessNotice: String?
     var uploadedPath: String?
     var pastedUpload: Bool?
     var uploadedName: String?

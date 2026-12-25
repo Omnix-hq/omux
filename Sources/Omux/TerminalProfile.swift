@@ -144,7 +144,15 @@ struct TerminalProfile: Codable, Equatable {
         terminal.nativeForegroundColor = native(foreground) ?? Palette.terminalText
         terminal.caretColor = native(cursor) ?? terminal.nativeForegroundColor
         terminal.caretTextColor = terminal.nativeBackgroundColor
-        terminal.selectedTextBackgroundColor = native(selection) ?? NSColor(white: 0.28, alpha: 1)
+        let highlight = native(selection) ?? NSColor(srgbRed: 0.14, green: 0.34, blue: 0.60, alpha: 1)
+        terminal.selectedTextBackgroundColor = highlight
+        // Choose the higher-contrast ink for both imported themes and the default highlight.
+        func linear(_ channel: CGFloat) -> CGFloat {
+            channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(highlight.redComponent) + 0.7152 * linear(highlight.greenComponent)
+            + 0.0722 * linear(highlight.blueComponent)
+        terminal.selectedTextForegroundColor = luminance > 0.179 ? .black : .white
 
         var ansi = SwiftTerm.Color.terminalAppColors
         for (index, rgb) in colors where ansi.indices.contains(index) && rgb <= 0xff_ffff {

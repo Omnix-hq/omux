@@ -444,7 +444,7 @@ private struct TerminalDetail: View {
             if let terminal {
                 Divider()
                 if connection.isViewOnly {
-                    Text("View-only access").font(.footnote).foregroundStyle(.secondary).padding(12)
+                    Text(connection.accessNotice ?? "View-only access").font(.footnote).foregroundStyle(.secondary).padding(12)
                 } else if terminal.isRunning && connection.outputError == nil {
                     controls
                 } else if terminal.isRunning {

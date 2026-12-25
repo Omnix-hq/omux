@@ -50,7 +50,9 @@ final class TerminalClient implements Closeable {
     private static final String CONFIRMATION_LABEL = "EXPORTER-omux-pairing-confirmation-v2";
     private byte[] proof;
     private String pairingCode;
-    private boolean viewOnly = true;
+    private volatile boolean viewOnly = true;
+    private volatile String accessNotice = "View-only access";
+    String accessNotice() { return accessNotice; }
     private InputStream input;
     private OutputStream output;
 
@@ -153,6 +155,8 @@ final class TerminalClient implements Closeable {
 
     List<Terminal> sessions() throws IOException, JSONException {
         JSONObject list = request("list", null, null);
+        viewOnly = list.optBoolean("viewOnly", viewOnly);
+        accessNotice = list.optString("accessNotice", "View-only access");
         JSONArray items = list.getJSONArray("sessions");
         List<Terminal> terminals = new ArrayList<>(items.length());
         for (int index = 0; index < items.length(); index++) {

@@ -324,3 +324,82 @@ private func drainMainQueue() async {
     shell.selectAll()
     #expect(shell.getSelection()?.contains(sample) == true)
 }
+
+@MainActor
+@Test func codexRepaintMovesSelectionWithTextAndPreservesCopy() throws {
+    let view = ShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 400))
+    view.feed(text: "\u{1b}[?1049h\u{1b}[?1002hfirst\r\nhello 🌍\r\nsecond line\r\nlast")
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let release = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: .init(x: 2, y: 380),
+        modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+
+    view.selection.setSelection(start: .init(col: 6, row: 2), end: .init(col: 1, row: 1))
+    view.mouseUp(with: release)
+    let original = try #require(view.getSelection())
+    #expect(original.contains("ello 🌍"))
+    #expect(original.contains("second"))
+    // A synchronized redraw may arrive as multiple PTY reads.
+    view.dataReceived(slice: Array("\u{1b}[?2026h\u{1b}[2J\u{1b}[Hnew\r\nfirst".utf8)[...])
+    view.dataReceived(slice: Array("\r\nhello 🌍\r\nsecond line\r\nlast\u{1b}[?2026l".utf8)[...])
+    #expect(view.selection.start.row == 3)
+    #expect(view.selection.end.row == 2)
+    #expect(view.getSelection() == original)
+    view.copySelection(to: board)
+    #expect(board.string(forType: .string) == original)
+
+    view.dataReceived(slice: Array("\u{1b}[2J\u{1b}[Hhello 🌍\r\nsecond line\r\nlast".utf8)[...])
+    #expect(view.selection.start.row == 1)
+    #expect(view.selection.end.row == 0)
+    #expect(view.getSelection() == original)
+    view.dataReceived(slice: Array("\u{1b}[2J\u{1b}[Hunrelated output".utf8)[...])
+    #expect(!view.selectionActive)
+    #expect(view.selectedCommand == nil)
+}
+
+@MainActor
+@Test func terminalSelectionContrastFollowsTheProfile() {
+    let view = ShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 400))
+    TerminalProfile().applyColors(to: view)
+    #expect(view.selectedTextForegroundColor == .white)
+    TerminalProfile(selection: 0xffee99).applyColors(to: view)
+    #expect(view.selectedTextForegroundColor == .black)
+    TerminalProfile(selection: 0x102040).applyColors(to: view)
+    #expect(view.selectedTextForegroundColor == .white)
+}
+
+@MainActor
+@Test func codexSelectionClipsAtComposerAndRestoresOnScrollBack() throws {
+    let view = ShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 400))
+    let original = "alpha\r\nbeta\r\ngamma\r\nAsk Codex"
+    view.feed(text: "\u{1b}[?1049h" + original)
+    view.selection.setSelection(start: .init(col: 1, row: 0), end: .init(col: 3, row: 2))
+    view.mouseUp(with: try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: .init(x: 2, y: 380),
+        modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)))
+    let text = try #require(view.getSelection())
+    func paint(_ content: String) {
+        view.dataReceived(slice: Array(("\u{1b}[2J\u{1b}[H" + content).utf8)[...])
+    }
+    paint("earlier\r\nalpha\r\nbeta\r\nAsk Codex")
+    #expect(view.selection.start.row == 1)
+    #expect(view.selection.end.row == 2)
+    #expect(view.getSelection()?.contains("Ask Codex") == false)
+    #expect(view.selectedCommand == text)
+    paint("beta\r\ngamma\r\nlater\r\nAsk Codex")
+    #expect(view.selection.start == .init(col: 0, row: 0))
+    #expect(view.selection.end == .init(col: 3, row: 1))
+    #expect(view.selectedCommand == text)
+    paint(original)
+    #expect(view.getSelection() == text)
+    view.dataReceived(slice: Array("\u{1b}[?1049l".utf8)[...])
+    #expect(!view.selectionActive)
+}
+
+@MainActor
+@Test func repaintDoesNotChooseBetweenDuplicateCommands() {
+    let view = ShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 400))
+    view.feed(text: "\u{1b}[?1049hrepeated")
+    view.selection.setSelection(start: .init(col: 0, row: 0), end: .init(col: 8, row: 0))
+    view.dataReceived(slice: Array("\u{1b}[2J\u{1b}[Hnew\r\nrepeated\r\nrepeated".utf8)[...])
+    #expect(!view.selectionActive)
+}

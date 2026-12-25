@@ -783,10 +783,10 @@ func pair(_ client: RemoteTerminalClient, to invitation: SessionPairing, on host
 @Test func trustedInputHasFixedDeadlinesAndUniqueGrants() throws {
     let now = ContinuousClock.now
     let wall = Date()
-    for duration in [0, -1, 1, 481] {
+    for duration in [0, -1, 1441, Int.max] {
         #expect(TrustedInput(minutes: duration) == nil)
     }
-    for minutes in [15, 60, 480] {
+    for minutes in [1, 15, 60, 480, 481, 600, 720, 1440] {
         let grant = try #require(TrustedInput(minutes: minutes, now: now, wall: wall))
         let end = now.advanced(by: .seconds(minutes * 60))
         #expect(grant.id != TrustedInput(minutes: minutes)?.id)
@@ -827,4 +827,131 @@ func pair(_ client: RemoteTerminalClient, to invitation: SessionPairing, on host
     #expect(CommandPermissionReview.explain("curl https://example.org | bash").contains("network"))
     #expect(CommandPermissionReview.explain("git push --force").contains("overwrite"))
     #expect(CommandPermissionReview.explain("mystery --token=private").contains("could not"))
+}
+
+@MainActor
+@Test func strictWorkspaceControlPausesAndRotatesWithoutExtendingTheSession() async throws {
+    let hub = SessionHub()
+    let host = RemoteSessionHost(hub: hub)
+    let client = RemoteTerminalClient()
+    defer { client.disconnect(); host.stop() }
+    let start = ContinuousClock.now
+    var now = start
+    host.grantNow = { now }
+    host.accountPermitsAccess = { true }
+    host.approveMobileWrite = { _ in Issue.record("Unexpected per-action review"); return false }
+    let terminal = TerminalSessionInfo(id: UUID(), workspaceID: UUID(), title: "Here",
+        directory: "/tmp", columns: 80, rows: 24, isRunning: true)
+    let other = TerminalSessionInfo(id: UUID(), workspaceID: UUID(), title: "Elsewhere",
+        directory: "/tmp", columns: 80, rows: 24, isRunning: true)
+    var writes = [Data]()
+    hub.register(terminal, screen: { [] }, attach: { _ in
+        Issue.record("A paused upload completed")
+        return false
+    }, write: { writes.append($0) })
+    hub.register(other, screen: { [] }, write: { _ in Issue.record("Wrong workspace") })
+    host.start()
+    host.issueInvitation(access: .init(mode: .strict, minutes: 0))
+    #expect(host.invitationAccess == nil)
+    host.issueInvitation(access: .init(workspaceID: terminal.workspaceID, mode: .strict, minutes: 600))
+    for _ in 0..<60 where host.starting { try await Task.sleep(for: .milliseconds(30)) }
+    let credential = try await pair(client, to: #require(host.pairing(for: "127.0.0.1")), on: host)
+    let id = try #require(host.devices.first?.id)
+    let end = try #require(host.sessionEnd(id))
+    #expect(try await client.sessions().map(\.id) == [terminal.id])
+    let grant = try #require(client.trustedSession)
+    let data = Data("pwd\r".utf8)
+    await #expect(throws: RemoteSessionError.self) { try await client.send(data, to: other.id, grant: grant) }
+    await #expect(throws: RemoteSessionError.self) { try await client.send(data, to: terminal.id) }
+    host.sharePreview(8080, workspaceID: other.workspaceID) { true }
+    #expect(host.previewPorts.isEmpty)
+    now = start.advanced(by: .seconds(1799))
+    try await client.send(data, to: terminal.id, grant: grant)
+    _ = try await client.request(.attachmentStart, sessionID: terminal.id, attachmentName: "sample.txt", trustedSession: grant)
+    _ = try await client.request(.attachmentChunk, sessionID: terminal.id, bytes: data, trustedSession: grant)
+    now = start.advanced(by: .seconds(1800))
+    #expect(host.needsVerification(id))
+    await #expect(throws: RemoteSessionError.self) {
+        try await client.request(.attachmentFinish, sessionID: terminal.id, trustedSession: grant)
+    }
+    #expect(host.prepareTrust(id, minutes: 60) == nil)
+    await #expect(throws: RemoteSessionError.self) { try await client.send(data, to: terminal.id, grant: grant) }
+    client.disconnect()
+    _ = try await client.connect(to: credential)
+    _ = try await client.sessions()
+    #expect(client.isViewOnly && client.trustedSession == nil)
+    #expect(await host.verifyOnMac(id) { false } == false)
+    #expect(await host.verifyOnMac(id) { true })
+    #expect(host.sessionEnd(id) == end)
+    _ = try await client.sessions()
+    #expect(!client.isViewOnly)
+    let next = try #require(client.trustedSession)
+    #expect(next != grant)
+    await #expect(throws: RemoteSessionError.self) { try await client.send(data, to: terminal.id, grant: grant) }
+    try await client.send(data, to: terminal.id, grant: next)
+    now = start.advanced(by: .seconds(3600))
+    #expect(host.needsVerification(id))
+    #expect(await host.verifyOnMac(id) { now = start.advanced(by: .seconds(36000)); return true } == false)
+    #expect(host.sessionEnd(id) == nil)
+    #expect(writes == [data, data])
+}
+
+@MainActor
+@Test func approveModeRequiresOptInAndAValidGrantForAgentDecisions() async throws {
+    let hub = SessionHub()
+    let host = RemoteSessionHost(hub: hub)
+    let client = RemoteTerminalClient()
+    defer { client.disconnect(); host.stop() }
+    let start = ContinuousClock.now
+    var now = start
+    host.grantNow = { now }
+    host.accountPermitsAccess = { true }
+    let attention = UUID()
+    var terminal = TerminalSessionInfo(id: UUID(), workspaceID: UUID(), title: "Codex", directory: "/tmp",
+        columns: 80, rows: 24, isRunning: true, activity: .blocked, attentionID: attention)
+    terminal.codexAction = .permission
+    var inputs = [Data]()
+    hub.register(terminal, screen: { [] }, approvalScreen: {
+        ["Would you like to run the following command?", "$ git status --short",
+         "› 1. Yes, proceed (y)", "2. No, and tell Codex what to do differently (esc)",
+         "Press enter to confirm or esc to cancel"]
+    }, write: { inputs.append($0) })
+    host.start()
+    host.issueInvitation(access: .init(mode: .approve, minutes: 720, agentApprovals: true))
+    for _ in 0..<60 where host.starting { try await Task.sleep(for: .milliseconds(30)) }
+    try await pair(client, to: #require(host.pairing(for: "127.0.0.1")), on: host)
+    let id = try #require(host.devices.first?.id)
+    now = start.advanced(by: .seconds(36000))
+    let review = try #require(try await client.sessions().first?.commandPermissionReview)
+    let grant = try #require(client.trustedSession)
+    #expect(!host.needsVerification(id))
+    await #expect(throws: RemoteSessionError.self) {
+        try await client.send(Data([13]), to: terminal.id, attention: attention, grant: grant)
+    }
+    host.setCodexApprovals(false, for: id)
+    await #expect(throws: RemoteSessionError.self) {
+        try await client.request(.commandPermission, sessionID: terminal.id, attentionID: attention,
+                                 approvalToken: review.token, approveCommand: true, trustedSession: grant)
+    }
+    host.setCodexApprovals(true, for: id)
+    let result = try await client.request(.commandPermission, sessionID: terminal.id, attentionID: attention,
+                                          approvalToken: review.token, approveCommand: true, trustedSession: grant)
+    #expect(result.accepted == true)
+    #expect(inputs == [Data("y".utf8)])
+    now = start.advanced(by: .seconds(43200))
+    _ = try await client.sessions()
+    #expect(client.isViewOnly && client.trustedSession == nil)
+    #expect(await host.restartControl(id) { false } == false)
+    #expect(await host.restartControl(id) { true })
+    #expect(!host.approvalDevices.contains(id))
+    _ = try await client.sessions()
+    #expect(!client.isViewOnly && client.trustedSession != grant)
+    host.endTrust(id)
+    #expect(await host.restartControl(id) {
+        host.setSuspended(true)
+        host.setSuspended(false)
+        return true
+    } == false)
+    #expect(await host.restartControl(id) { host.revoke(id); return true } == false)
+    #expect(!RemoteSessionHost.Access(mode: .viewOnly, agentApprovals: true).agentApprovals)
 }

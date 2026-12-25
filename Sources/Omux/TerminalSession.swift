@@ -4,6 +4,67 @@ import Observation
 import OmuxSessions
 @preconcurrency import SwiftTerm
 
+// Full-screen TUIs repaint history in place. Buffer coordinates alone can then
+// point at an entirely different command. Never search the scrollback for a match.
+private struct RepaintSelection {
+    let start: Position
+    let end: Position
+    let rows: [String]
+    let below: [String]
+    let alternate: Bool
+    let columns: Int
+
+    init?(_ selection: SelectionService, in terminal: Terminal) {
+        let first = min(selection.start.row, selection.end.row)
+        let last = max(selection.start.row, selection.end.row)
+        let top = terminal.getTopVisibleRow()
+        guard selection.hasSelectionRange, first >= top, last < top + terminal.rows else { return nil }
+        start = selection.start
+        end = selection.end
+        alternate = terminal.isCurrentBufferAlternate
+        columns = terminal.cols
+        rows = (first...last).map { Self.text(at: $0, in: terminal) }
+        below = ((last + 1)..<(top + terminal.rows)).map { Self.text(at: $0, in: terminal) }
+    }
+
+    private static func text(at row: Int, in terminal: Terminal) -> String {
+        terminal.bufferLine(atRow: row)?.translateToString(
+            trimRight: true, skipNullCellsFollowingWide: true,
+            characterProvider: { terminal.getCharacter(for: $0) }
+        ) ?? ""
+    }
+
+    // Require a unique match. If an edge has scrolled off screen, show only
+    // the remaining rows while Copy still uses the full mouse-up snapshot.
+    func visibleRange(in terminal: Terminal) -> (Position, Position)? {
+        let top = terminal.getTopVisibleRow()
+        let screen = (top..<(top + terminal.rows)).map { Self.text(at: $0, in: terminal) }
+        // Codex keeps the composer fixed while history scrolls behind it.
+        let fixed = zip(below.reversed(), screen.reversed()).prefix { $0 == $1 }.count
+        let bottom = screen.count - fixed
+        var best = 0
+        var match: (Position, Position)?
+        let forward = start.row <= end.row
+        for offset in (1 - rows.count)..<bottom {
+            let lo = max(0, -offset)
+            let hi = min(rows.count, bottom - offset)
+            guard hi - lo >= best, rows[lo] == screen[offset + lo],
+                  rows[lo..<hi].elementsEqual(screen[(offset + lo)..<(offset + hi)]),
+                  rows[lo..<hi].contains(where: { !$0.isEmpty }) else { continue }
+            if hi - lo == best {
+                match = nil
+                continue
+            }
+            best = hi - lo
+            let first = Position(col: lo == 0 ? (forward ? start.col : end.col) : 0, row: top + offset + lo)
+            let last = Position(col: hi == rows.count ? (forward ? end.col : start.col) : columns - 1,
+                                row: top + offset + hi - 1)
+            match = forward ? (first, last) : (last, first)
+        }
+        return match
+    }
+}
+
 final class ShellView: LocalProcessTerminalView {
     private lazy var clipboardRestrictedDelegate = ClipboardRestrictedDelegate(view: self)
 
@@ -68,6 +129,7 @@ final class ShellView: LocalProcessTerminalView {
     private var pendingTerminalClick: NSEvent?
     private var selectsLocalText = false
     private var selectionAtRelease: String?
+    private var repaintSelection: RepaintSelection?
 
     override func copy(_ sender: Any) {
         copySelection(to: .general)
@@ -83,6 +145,7 @@ final class ShellView: LocalProcessTerminalView {
 
     override func selectionChanged(source: Terminal) {
         selectionAtRelease = nil
+        repaintSelection = nil
         super.selectionChanged(source: source)
         onSelection?(selection.active)
     }
@@ -197,13 +260,39 @@ final class ShellView: LocalProcessTerminalView {
         }
         if selection.active {
             // SwiftTerm clears selections on every feed when mouse reporting is enabled.
+            let terminal = getTerminal()
             let snapshot = selectionAtRelease
+            if repaintSelection == nil, terminal.isCurrentBufferAlternate || terminal.mouseMode != .off || codexActive {
+                repaintSelection = RepaintSelection(selection, in: terminal)
+            }
+            let anchor = repaintSelection
             withLocalSelection { super.dataReceived(slice: slice) }
-            if selection.active { selectionAtRelease = snapshot }
+            if let anchor, !terminal.synchronizedOutputActive {
+                updateSelection(anchor, snapshot: snapshot, in: terminal)
+            }
+            if selection.active {
+                selectionAtRelease = snapshot
+                repaintSelection = anchor
+            }
         } else {
             super.dataReceived(slice: slice)
         }
         onOutput?(slice)
+    }
+
+    private func updateSelection(_ anchor: RepaintSelection, snapshot: String?, in terminal: Terminal) {
+        guard anchor.alternate == terminal.isCurrentBufferAlternate, anchor.columns == terminal.cols else {
+            selectNone()
+            return
+        }
+        if let snapshot, getSelection() == snapshot { return }
+        guard let (start, end) = anchor.visibleRange(in: terminal) else {
+            selectNone()
+            return
+        }
+        if !selection.active || selection.start != start || selection.end != end {
+            selection.setSelection(start: start, end: end)
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -211,6 +300,7 @@ final class ShellView: LocalProcessTerminalView {
         pendingTerminalClick = nil
         selectsLocalText = false
         selectionAtRelease = nil
+        repaintSelection = nil
         // SwiftTerm starts at the first drag event. Anchor at the press instead,
         // including when macOS coalesces the entire drag into a single event.
         let reporting = allowMouseReporting && getTerminal().mouseMode != .off
@@ -299,6 +389,9 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private var codexProgramActivity: TerminalActivity?
     private var codexProgramAction: CodexActionKind?
     private var codexTitleRequiresAction = false
+    // A restored terminal title alone must not turn replayed text into a live request.
+    private enum ApprovalDisplay { case inactive, awaitingPrompt, visible }
+    private var approvalDisplay = ApprovalDisplay.inactive
     private let workspaceID: UUID
     private let hub: SessionHub
     private let startsWithCommand: Bool
@@ -345,6 +438,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         view.onOutput = { [weak self] bytes in
             guard let self else { return }
             self.promptRevision &+= 1
+            if !bytes.isEmpty { self.refreshApprovalDisplay() }
             self.scheduleDirectoryRefresh()
             self.hub.output(Data(bytes), from: self.id)
         }
@@ -542,11 +636,13 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private func receiveCodexStatus(_ bytes: ArraySlice<UInt8>) {
         guard bytes.count <= 120, let payload = String(bytes: bytes, encoding: .utf8) else { return }
         let fields = payload.split(separator: ":")
-        if fields == ["state=clear"], codexProgramActivity != nil {
+        if fields == ["state=clear"] {
+            approvalDisplay = .inactive
+            codexTitleRequiresAction = false
+            guard codexProgramActivity != nil else { return }
             view.codexActive = false
             codexProgramActivity = nil
             codexProgramAction = nil
-            codexTitleRequiresAction = false
             codexAction = nil
             reportActivity(nil)
             return
@@ -562,7 +658,10 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             guard fields.count == 2 else { return }
             action = nil
         }
-        if state != .working { codexTitleRequiresAction = false }
+        if state != .working {
+            codexTitleRequiresAction = false
+            approvalDisplay = .inactive
+        }
         codexProgramActivity = state
         view.codexActive = true
         codexProgramAction = action
@@ -602,6 +701,19 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         default: nil
         }
         onAttention?(attentionID, message)
+    }
+
+    private func refreshApprovalDisplay() {
+        // The fallback affects only the sidebar. Never infer a remote grant from terminal text.
+        guard approvalDisplay != .inactive, !hasCommandRequest,
+              !view.getTerminal().synchronizedOutputActive else { return }
+        let next: ApprovalDisplay = hub.commandPermission(in: id) == nil ? .awaitingPrompt : .visible
+        if next != approvalDisplay { approvalDisplay = next }
+    }
+
+    var needsApproval: Bool {
+        guard isRunning else { return false }
+        return (hasCommandRequest && attentionID != nil) || approvalDisplay == .visible
     }
 
     var hasCommandRequest: Bool {
@@ -713,6 +825,11 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         let actionTitle = safeTitle.hasPrefix("● ") ? String(safeTitle.dropFirst(2)) : safeTitle
         let actionPrefixes = ["[ ! ] Action Required", "[ . ] Action Required", "[!] Action Required"]
         codexTitleRequiresAction = actionPrefixes.contains { actionTitle == $0 || actionTitle.hasPrefix($0 + " |") }
+        if !codexTitleRequiresAction || view.applyingReplay {
+            approvalDisplay = .inactive
+        } else if approvalDisplay == .inactive {
+            approvalDisplay = .awaitingPrompt
+        }
         if !safeTitle.isEmpty { self.title = safeTitle }
         updateCodexActivity()
         hub.update(info)

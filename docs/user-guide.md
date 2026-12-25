@@ -54,7 +54,7 @@ Automatic workspace alerts appear when a terminal needs input or reports an erro
 
 Some programs ring the terminal bell when a command completes or a key has no effect. To include these background bells, enable **Also alert on background terminal bells** in Mac terminal settings or **Include background terminal bells** in the Windows or Linux notification panel. Explicit messages sent with `omuxctl notify` remain available on Mac.
 
-The Mac sidebar shows a bell and alert text beside a workspace that needs attention. Select the workspace or click inside its terminal to mark it read. Open Notifications to revisit the alert. Select a workspace in the Windows sidebar to switch to it. The active row is blue. Click **+** to open a new workspace and shell in the current folder, or use the adjacent menu to open a different folder. The arrows navigate your workspace history, and the bell shows terminal alerts.
+The Mac sidebar shows a bell and alert text beside a workspace that needs attention. Select the workspace or click inside its terminal to mark alerts read. **Approval needed** stays visible until the request ends, even in compact rows. If several tabs or panes are waiting for approval, the row shows their count. Open Notifications to revisit the alert. Select a workspace in the Windows sidebar to switch to it. The active row is blue. Click **+** to open a new workspace and shell in the current folder, or use the adjacent menu to open a different folder. The arrows navigate your workspace history, and the bell shows terminal alerts.
 
 The macOS menu bar includes terminal alerts under **Notifications**, workspace navigation under **History**, and a keyboard shortcut reference under **Help**.
 Hold **⌘** on its own to reveal shortcut hints on the title bar and Windows sidebar. Release it to hide them.
@@ -124,11 +124,12 @@ The Omnix project is included in the app. If you use a custom Supabase project o
 On Android, open the [latest Omnix-App release](https://github.com/Omnix-hq/Omnix-App/releases/latest) and install the Android APK under **Assets**.
 
 1. On the Mac, open **Mobile Access** and choose **Enable Mobile Access**.
-2. Select the local network or Tailscale address the phone can reach. Choose **Current workspace only** for view-only access to that workspace, or choose access to all workspaces. Full control lets the phone run commands with your Mac account’s permissions.
-3. Choose **Create Invitation**. In Omnix on the phone, use **Omux → Add device** to scan the QR code or paste the invitation.
-4. Enter the six-digit code shown on the phone in **Mobile Access** on the Mac. Invitations expire after two minutes.
+2. Select a reachable network. For automatic Tailscale, first open **Mobile Access → Tailscale**. Choose the installed app or the built-in private connection when available. Omux leaves a previously connected system tunnel running. Return to **Pair a Phone**. Keep **Current Workspace Only** on for the selected workspace or turn it off to share all workspaces.
+3. Choose the access mode. **View Only** allows reading. **Strict Mode** pauses control every 30 minutes until you select **Paired Phones → Verify on This Mac** and authenticate. **Approve Mode** gives full terminal control without repeat Mac checks. For either control mode select 15 minutes, 1 hour, 8 hours, 10 hours, 12 hours or **Custom** (1–1,440 minutes). Verification never extends the timer. Commands run with your Mac account’s permissions.
+4. Choose **Create Invitation**. In Omnix on the phone, use **Omux → Add device** to scan the QR code or paste the invitation.
+5. Enter the six-digit code shown on the phone in **Mobile Access** on the Mac. Invitations expire after two minutes. The control timer starts when the phone finishes pairing.
 
-A signed-in account can show available Macs, and pairing still requires the code. Each paired phone has a separate credential. Use **Revoke** beside a phone or **Turn Off Mobile Access** to disconnect it. Locking the Mac pauses remote access and disconnects phones. Unlocking lets saved phones reconnect without a new invitation. Signing out or turning off Mobile Access revokes pairings.
+Use **Paired Phones → End Control Now** to keep the phone paired with read-only access. Locking the Mac disconnects phones and ends control. After unlocking, a saved phone can reconnect. To start a new timer for the original scope and mode, choose **Restart** and authenticate on the Mac. Enable agent approvals again if needed. To change scope or mode, revoke the pairing and pair again. Signing out or turning off Mobile Access revokes pairings.
 
 Scroll terminal output with two fingers, or with one finger on Android. Use **Jump to latest** to follow new output again. Use **Expand command editor** to wrap long commands while editing. In a writable local terminal, use **Upload** to choose files, photos and videos up to 64 MB each with updated clients (16 MB with older versions). Omux saves them in the terminal’s folder or the existing subfolder you choose.
 
@@ -152,9 +153,9 @@ Check the original prompt before deciding. Output may wrap or be shortened by th
 
 ### Review Codex commands away from your computer
 
-Pair over local Wi-Fi or Tailscale while you have access to your computer. Choose Strict Mode for control. On Mac, enable **Allow Codex approvals** for this phone in **Mobile Access → Paired Phones** and start a **Trusted Session**. On Windows or Linux, start a trusted session and choose **Trust input and Codex command decisions**. Only trust your own phone. This grants terminal input across the authorized workspaces until trust ends.
+On Mac, choose **Strict Mode** or **Approve Mode** and enable **Allow Agent Approvals** while pairing or under **Paired Phones**. Leave it off to keep agent decisions on the Mac. On Windows or Linux, start a trusted session and choose **Trust input and Codex command decisions**. Only pair a phone you trust. A writable terminal can execute shell commands even with agent approvals off.
 
-In Omnix on Android, open **Omux → Inbox**, choose the pending terminal and read the command. Tap **Review request**, then **Allow** or **Disallow**. Verify with a strong biometric or your secure Android screen lock. Omux locks again after five minutes without a protected action, when backgrounded or when the connection or grant changes. The computer rejects a changed or already answered prompt. On iOS, open the request from **Notifications**. Older clients, Strict Mode, uploads, sign-in and unsupported prompts can still require desktop review. Locking the computer ends trust.
+In Omnix on Android, open **Omux → Inbox**, choose the pending terminal and read the command. Tap **Review request**, then **Allow** or **Disallow**. On iOS, open **Notifications** or review the command in its terminal. Verify with a strong biometric on Android 11 or later, or use Face ID or Touch ID on iPhone. Verify again after five minutes without a protected action or when the connection or grant changes. The computer rejects changed or previously answered prompts. Sign-in and unsupported permissions stay on the computer.
 
 ### Link an Omnix space to a project
 

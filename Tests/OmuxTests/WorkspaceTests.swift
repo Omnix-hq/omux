@@ -885,3 +885,82 @@ func waitForScreen(_ hub: SessionHub, _ id: UUID, containing marker: String) asy
     shell.reportActivity(.working)
     #expect(model.terminalAlerts.first?.title == "My reminder")
 }
+
+@MainActor
+@Test func sidebarApprovalsSurviveFocusAndCountEachWaitingTerminalOnce() throws {
+    let suite = "OmuxPending-\(UUID())"
+    let preferences = try #require(UserDefaults(suiteName: suite))
+    defer { preferences.removePersistentDomain(forName: suite) }
+    let model = AppModel(services: WorkspaceServices(preferences: preferences))
+    defer { model.shutdown() }
+    let workspace = model.active
+    let first = try #require(model.activeTerminal)
+    let waiting = "\u{1b}]7501;state=blocked:app=codex:kind=permission\u{7}"
+    let working = "\u{1b}]7501;state=working:app=codex\u{7}"
+    first.view.feed(text: waiting)
+    let alert = try #require(model.terminalAlerts.first)
+    #expect(workspace.pendingApprovalCount == 1)
+    model.openAlert(alert)
+    model.focus(workspace.focusedPane, in: workspace)
+    first.view.feed(text: waiting)
+    #expect(model.terminalAlerts.isEmpty)
+    #expect(model.notificationHistory.count == 1)
+    #expect(workspace.pendingApprovalCount == 1)
+
+    model.split(.right, pane: workspace.focusedPane, workspace: workspace)
+    let second = try #require(model.activeTerminal)
+    second.view.feed(text: waiting)
+    model.addTab(.terminal, to: workspace.focusedPane, workspace: workspace)
+    model.select(workspace)
+    #expect(workspace.pendingApprovalCount == 2)
+    model.clearAlerts()
+    #expect(workspace.pendingApprovalCount == 2)
+    first.view.feed(text: working)
+    #expect(workspace.pendingApprovalCount == 1)
+    second.view.feed(text: "\u{1b}]7501;state=clear\u{7}")
+    #expect(workspace.pendingApprovalCount == 0)
+}
+
+@MainActor
+@Test func sidebarRecognizesLiveCodexApprovalWithoutGrantingRemoteAccess() throws {
+    let suite = "OmuxVisibleApproval-\(UUID())"
+    let preferences = try #require(UserDefaults(suiteName: suite))
+    defer { preferences.removePersistentDomain(forName: suite) }
+    let model = AppModel(services: WorkspaceServices(preferences: preferences))
+    defer { model.shutdown() }
+    let workspace = model.active
+    let shell = try #require(model.activeTerminal)
+    func output(_ text: String) { shell.view.dataReceived(slice: Array(text.utf8)[...]) }
+    let title = "\u{1b}]2;[ . ] Action Required | Omnix-App\u{7}"
+    let panel = [
+        "Would you like to run the following command?", "", "Environment: local",
+        "Reason: Build the preview?", "$ rtk env ANDROID_HOME=/sdk npm run tauri --",
+        "  android build --ci", "", "› 1. Yes, proceed (y)",
+        "2. Yes, and don't ask again for commands that start with",
+        "   npm run tauri (p)", "3. No, and tell Codex what to do differently (esc)"
+    ].joined(separator: "\r\n")
+    let footer = "\r\nPress enter to confirm or esc to cancel"
+    let restored = Array((title + panel + footer).utf8)
+    var replay = [UInt32(restored.count), 0].withUnsafeBytes { Array($0) }
+    replay.append(contentsOf: restored)
+    shell.view.replay = TerminalReplay(columns: nil, rows: nil)
+    shell.view.dataReceived(slice: replay[...])
+    output("\u{1b}[0m")
+    #expect(workspace.pendingApprovalCount == 0)
+    output("\u{1b}]2;project\u{7}\u{1b}[2J\u{1b}[H" + panel + footer)
+    #expect(workspace.pendingApprovalCount == 0)
+    output("\u{1b}[2J\u{1b}[H" + title + panel)
+    #expect(workspace.pendingApprovalCount == 0)
+    output(footer)
+    #expect(workspace.pendingApprovalCount == 1)
+    let sidebar = WorkspaceSidebarContents(workspaces: [workspace], search: "", mode: .attention,
+                                           pinnedGroups: [], alertWorkspaceIDs: [])
+    #expect(!sidebar.isEmpty)
+    #expect(model.notificationHistory.isEmpty)
+    #expect(!shell.hasCommandRequest)
+    #expect(model.sessions.sessions.first?.attentionID == nil)
+    output("\u{1b}[2J\u{1b}[HWorking")
+    #expect(workspace.pendingApprovalCount == 0)
+    output("\u{1b}]2;project\u{7}" + panel + footer)
+    #expect(workspace.pendingApprovalCount == 0)
+}

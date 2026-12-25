@@ -482,9 +482,9 @@ struct WorkspaceView: View {
 
     private func workspaceGroupButton(_ group: String) -> some View {
         let collapsed = model.collapsedGroups.contains(group)
-        let unread = collapsed && model.workspaces.contains { workspace in
+        let needsAttention = collapsed && model.workspaces.contains { workspace in
             !workspace.isPinned && workspace.group == group &&
-                model.terminalAlerts.contains { $0.workspaceID == workspace.id }
+                (workspace.pendingApprovalCount > 0 || model.terminalAlerts.contains { $0.workspaceID == workspace.id })
         }
         return Button {
             if collapsed { model.collapsedGroups.remove(group) }
@@ -494,7 +494,7 @@ struct WorkspaceView: View {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                 Text(group).lineLimit(1)
-                if unread { Image(systemName: "bell.fill").foregroundStyle(.yellow) }
+                if needsAttention { Image(systemName: "bell.fill").foregroundStyle(.yellow) }
                 if model.pinnedGroups.contains(group) {
                     Image(systemName: "pin").accessibilityLabel("Pinned")
                 }
@@ -508,7 +508,7 @@ struct WorkspaceView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(group)
-        .accessibilityValue(unread ? "Collapsed, unread alerts" : collapsed ? "Collapsed" : "Expanded")
+        .accessibilityValue(needsAttention ? "Collapsed, needs attention" : collapsed ? "Collapsed" : "Expanded")
         .contextMenu {
             let pinned = model.pinnedGroups.contains(group)
             Button(pinned ? "Unpin Group" : "Pin Group") {
@@ -521,6 +521,9 @@ struct WorkspaceView: View {
     private func windowRow(_ workspace: Workspace, shortcutNumber: Int?) -> some View {
         let active = workspace.id == model.selectedWorkspaceID
         let unread = model.terminalAlerts.filter { $0.workspaceID == workspace.id }
+        let pending = workspace.pendingApprovalCount
+        let approvalLabel = pending == 1 ? "Approval needed" : "\(pending) approvals needed"
+        let needsAttention = pending > 0 || !unread.isEmpty
         let statuses = workspace.tree.panes.flatMap(\.tabs).compactMap { tab -> String? in
             guard case .terminal(let terminal) = tab.content else { return nil }
             if !terminal.isRunning { return "Exited" }
@@ -532,16 +535,21 @@ struct WorkspaceView: View {
                 model.select(workspace)
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: !unread.isEmpty ? "bell.fill" : workspace.isPinned ? "pin.fill" : "macwindow")
+                    Image(systemName: needsAttention ? "bell.fill" : workspace.isPinned ? "pin.fill" : "macwindow")
                         .frame(width: 15)
-                        .foregroundStyle(unread.isEmpty ? (active ? Color.white : Palette.muted) : Color.yellow)
+                        .foregroundStyle(needsAttention ? Color.yellow : (active ? Color.white : Palette.muted))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(workspace.title)
                             .font(.system(size: 12, weight: active ? .semibold : .medium))
                             .foregroundStyle(active ? .white : Palette.text)
                             .lineLimit(1)
-                        if let latest = unread.first {
+                        if pending > 0 {
+                            Text(approvalLabel)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(active ? Color.white : Color.yellow)
+                                .lineLimit(2)
+                        } else if let latest = unread.first {
                             Text(unread.count == 1 ? latest.title : "\(unread.count) alerts · \(latest.title)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(active ? Color.white : Color.yellow)
@@ -566,7 +574,7 @@ struct WorkspaceView: View {
                                 .font(.system(size: 10))
                                 .lineLimit(1)
                         }
-                        if !compactSidebar, let activity {
+                        if !compactSidebar, pending == 0, let activity {
                             Label(activity, systemImage: "circle.dotted").font(.system(size: 10)).lineLimit(1)
                         }
                         Text((workspace.sidebarFolder.path as NSString).abbreviatingWithTildeInPath)
@@ -602,7 +610,8 @@ struct WorkspaceView: View {
             .buttonStyle(SidebarRowStyle(selected: false, hoverBackground: active ? .white.opacity(0.12) : Palette.chrome))
             .help(workspace.sidebarFolder.path)
             .accessibilityAddTraits(active ? [.isSelected] : [])
-            .accessibilityValue(unread.isEmpty ? (workspace.isPinned ? "Pinned" : "") : "\(unread.count) unread alerts")
+            .accessibilityValue(pending > 0 ? approvalLabel :
+                (unread.isEmpty ? (workspace.isPinned ? "Pinned" : "") : "\(unread.count) unread alerts"))
             if model.showsShortcutHints, let shortcutNumber {
                 ShortcutBadge(keys: "⌘\(shortcutNumber)")
                     .frame(width: 28)
@@ -722,12 +731,12 @@ struct WorkspaceView: View {
                                         model.error = "Couldn’t verify a single local server on this port. Check that it’s running and try again."
                                         return
                                     }
-                                    model.mobileAccess.sharePreview(port, ipv6: listener.hasPrefix("v6:")) {
+                                    model.mobileAccess.sharePreview(port, workspaceID: workspace.id, ipv6: listener.hasPrefix("v6:")) {
                                         await WorkspacePorts.previewListener(port: port) == listener
                                     }
                                 }
                             }
-                            .disabled(!model.mobileAccess.devices.contains { !$0.access.readOnly })
+                            .disabled(!model.mobileAccess.devices.contains { model.mobileAccess.canControl($0) && ($0.access.workspaceID == nil || $0.access.workspaceID == workspace.id) })
                         }
                     }
                 } label: {
