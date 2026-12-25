@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('omux', Object.freeze({
     resize: (id, cols, rows) => ipcRenderer.invoke('terminal:resize', id, cols, rows),
     runningCount: ids => ipcRenderer.invoke('terminal:running-count', ids),
     close: id => ipcRenderer.invoke('terminal:close', id),
+    onPhoneScreen: callback => listen('terminal:phone-screen', callback),
     onOutput: callback => listen('terminal:output', callback),
     onExit: callback => listen('terminal:exit', callback)
   }

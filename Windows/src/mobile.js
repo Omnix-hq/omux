@@ -117,27 +117,79 @@
       records.append(row);
     }
   }
+  const hints = {
+    view:'Read terminal output without sending input or uploading files.',
+    strict:'Control terminals from your phone. Every 30 minutes, enter an Omnix email code on this computer to continue.',
+    approve:'Control terminals and upload files until the timer ends, without desktop check-ins.'
+  };
+  const tailnet = ip => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip);
+  function configure(state=previous) {
+    const mode=el('access').value;
+    const address=el('network').value;
+    el('network-hint').textContent=address==='embedded'
+      ? 'Built-in Tailscale disconnects when sharing stops. This computer keeps its Tailscale identity.'
+      : tailnet(address) ? 'Use Tailscale on both devices. Omux leaves your existing connection running.'
+      : 'Connect both devices to the same private network.';
+    el('scope-hint').textContent=el('current-only').checked
+      ? (state.workspaceName || 'Current workspace')+' · Includes all its split panes.'
+      : 'This phone can see all open workspaces, including ones you open later.';
+    el('mode-hint').textContent=hints[mode];
+    el('timed-options').hidden=mode==='view';
+    el('custom-duration').hidden=el('duration').value!=='custom';
+  }
+  for (const id of ['network','current-only','access','duration']) el(id).onchange=()=>{
+    if (id==='access') el('agent-approvals').checked=false;
+    configure();
+  };
+  function clearCode() {
+    el('enter-check').hidden=true;
+    el('check-code').value='';
+  }
+  panel.addEventListener('close',clearCode);
+  const time = value => new Date(value).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  function showAccess(state) {
+    const live=state.connected;
+    const label=live ? 'Phone connected' : state.paired ? 'Phone paired · Offline' : 'Mobile access';
+    const mobile=el('mobile');
+    mobile.dataset.connected=String(!!live);
+    if (mobile.textContent!==label) mobile.textContent=label;
+    if (JSON.stringify(state.addresses)!==JSON.stringify(previous.addresses)) {
+      const network=el('network');
+      const selected=network.value;
+      network.replaceChildren(...state.addresses.map(ip=>new Option((tailnet(ip)?'Tailscale':'Private network')+' · '+ip,ip)),
+        new Option('Built-in Tailscale','embedded'));
+      if (selected && [...network.options].some(o=>o.value===selected)) network.value=selected;
+    }
+    if (!state.active) configure(state);
+    else el('agent-approvals').checked=false;
+    el('phone-status').textContent = state.paired ? (live ? 'Connected · 1 phone' : 'Paired · Waiting for your phone to reconnect')
+      : state.status || 'Choose how your phone can use this computer.';
+    el('access-summary').hidden=!state.active;
+    el('access-summary').textContent=[state.mode,state.scopeName || 'All workspaces',
+      state.minutes && state.minutes+' min',state.minutes && 'Agent approvals '+(state.commandTrust?'on':'off')].filter(Boolean).join(' · ');
+    const timed=state.paired && !!state.minutes;
+    el('control-panel').hidden=!timed;
+    el('end-control').hidden=!state.trustedUntil;
+    el('paired-agents').hidden=state.viewOnly;
+    el('allow-commands').checked=!!state.commandTrust;
+    el('verify-panel').hidden=!state.viewOnly;
+    if (!timed || !state.viewOnly || previous.paused!==state.paused) clearCode();
+    if (timed) {
+      const end=state.trustedUntil ? 'Ends '+time(state.trustedUntil)+'.' : '';
+      el('control-detail').textContent=state.paused ? 'View only. Verify here to continue Strict Mode. '+end :
+        !state.trustedUntil ? 'View only. Verify here to restart control for '+state.minutes+' minutes.' :
+        end+(state.checkAt?' Verify again at '+time(state.checkAt)+'.':'');
+      el('verify-control').textContent=state.paused ? 'Resume Strict Mode' : 'Restart control';
+    }
+  }
   async function refresh() {
     if (polling) return;
     polling = true;
     try {
       const state = await api('state', panel.open && !el('history').hidden);
       if (!state) return;
-      if (state.streaming) window.dispatchEvent(new Event('omux-snapshot'));
-      el('mobile').textContent = state.paired ? 'Phone connected' : 'Mobile access';
-      if (JSON.stringify(state.addresses)!==JSON.stringify(previous.addresses)) {
-        el('network').replaceChildren(...state.addresses.map(ip=>new Option('Private network · '+ip,ip)),
-          new Option('Built-in Tailscale','embedded'));
-      }
-      el('phone-status').textContent = state.status || 'Connect your phone to this PC.';
-      el('trust-panel').hidden = !state.paired || state.viewOnly;
-      el('trust-time').disabled = !!state.trustedUntil;
-      el('trust-toggle').textContent = state.trustedUntil ? 'End trust now' : 'Start Trusted Session';
-      if (state.trustedUntil) {
-        el('phone-status').textContent='Trusted Session until '+new Date(state.trustedUntil).toLocaleTimeString()+
-          (state.commandTrust?' · Codex decisions enabled':' · Input only');
-        el('mobile').textContent='Phone trusted';
-      }
+      if (state.streaming) window.dispatchEvent(new CustomEvent('omux-snapshot',{detail:state.scope}));
+      showAccess(state);
       el('configure').hidden = state.active;
       el('pair-stop').hidden = !state.active;
       el('network-login').hidden = !state.login;
@@ -182,8 +234,25 @@
       finally { el(id).disabled = false; }
     };
   }
-  action('pair-start',()=> 'start',()=>({address:el('network').value,mode:el('access').value}));
-  action('trust-toggle',()=>previous.trustedUntil?'endTrust':'trust',()=>Number(el('trust-time').value));
+  action('pair-start',()=> 'start',()=>({
+    address:el('network').value,mode:el('access').value,
+    currentOnly:el('current-only').checked,workspaceID:previous.workspaceID,
+    minutes:el('duration').value==='custom' ? el('minutes').valueAsNumber : Number(el('duration').value),
+    agentApprovals:el('agent-approvals').checked
+  }));
+  action('end-control',()=> 'endControl');
+  action('allow-commands',()=> 'agentApprovals',()=>el('allow-commands').checked);
+  el('send-check').onclick=async()=>{
+    el('send-check').disabled=true;
+    el('phone-error').textContent='';
+    clearCode();
+    try {
+      await api('sendCheck');
+      el('enter-check').hidden=false;
+      el('check-code').focus();
+    } catch(e) {error(e);} finally {el('send-check').disabled=false;}
+  };
+  action('verify-control',()=> 'verifyControl',()=>el('check-code').value.trim());
   action('pair-stop',()=> 'stop');
   action('network-login',()=> 'networkLogin');
   action('share',()=>previous.preview?'unshare':'share',()=>Number(el('port').value));

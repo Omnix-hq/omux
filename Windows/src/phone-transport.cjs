@@ -114,6 +114,7 @@ async function start(host, ask, event) {
               invite.stop();
               event({ paired: true });
             }
+            event({ authenticated: connection });
             return { accepted: true, viewOnly: approval.viewOnly, computerName: os.hostname().slice(0,120) };
           }
           if (approval.viewOnly && !['list','screen','reviewSnapshot'].includes(req.operation)) return { error: 'View-only access' };

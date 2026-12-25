@@ -10,6 +10,7 @@
   <script src="fit.js" defer></script>
   <script src="terminal-replay.js" defer></script>
   <script src="codex-status.js" defer></script>
+  <script src="mobile-screen.js" defer></script>
   <script src="renderer.js" defer></script>
   <script src="qrcode.js" defer></script>
   <script src="updates.js" defer></script>
@@ -83,16 +84,41 @@
       <p id="phone-status" role="status"></p>
       <div id="configure">
         <label>Connection<select id="network"></select></label>
-        <label>Phone access<select id="access"><option value="view">View only</option><option value="control">Strict Mode</option></select></label>
-        <p>View only shows all open terminals. Strict Mode asks each time. After pairing, you can start a Trusted Session.</p>
-        <p>Built-in Tailscale saves its device identity on this PC and disconnects when sharing stops.</p>
-        <button class="primary" id="pair-start">Start pairing</button>
+        <p id="network-hint"></p>
+        <label class="access-check"><input type="checkbox" id="current-only" checked>Current workspace only</label>
+        <p id="scope-hint"></p>
+        <label>Phone access<select id="access" aria-describedby="mode-hint">
+          <option value="view">View Only</option>
+          <option value="strict">Strict Mode</option>
+          <option value="approve">Approve Mode</option>
+        </select></label>
+        <p id="mode-hint"></p>
+        <div id="timed-options" hidden>
+          <label>Duration<select id="duration">
+            <option value="15">15 minutes</option><option value="60" selected>1 hour</option>
+            <option value="480">8 hours</option><option value="600">10 hours</option>
+            <option value="720">12 hours</option><option value="custom">Custom</option>
+          </select></label>
+          <label id="custom-duration" hidden>Minutes (1–1,440)<input id="minutes" type="number" min="1" max="1440" value="90" required></label>
+          <label class="access-check"><input type="checkbox" id="agent-approvals">Allow Agent Approvals</label>
+          <p>Let this phone approve or deny supported Codex commands. Terminal input can run commands as you even with this off.</p>
+        </div>
+        <button class="primary" id="pair-start">Create Invitation</button>
       </div>
       <button id="network-login" hidden>Sign in to Tailscale</button>
       <canvas id="qr" hidden aria-label="Scan this private pairing code in Omnix"></canvas>
-      <div id="trust-panel" hidden>
-        <label>Trusted Session<select id="trust-time"><option value="15">15 minutes</option><option value="60">1 hour</option><option value="480">8 hours</option></select></label>
-        <button id="trust-toggle">Start Trusted Session</button>
+      <p id="access-summary" hidden></p>
+      <div id="control-panel" hidden>
+        <p id="control-detail" role="status"></p>
+        <label class="access-check" id="paired-agents"><input type="checkbox" id="allow-commands">Allow Agent Approvals</label>
+        <button id="end-control">End control</button>
+        <div id="verify-panel" hidden>
+          <button id="send-check">Email a verification code</button>
+          <div id="enter-check" hidden>
+            <label>Omnix email code<input id="check-code" autocomplete="one-time-code" inputmode="numeric" maxlength="10"></label>
+            <button id="verify-control" class="primary">Verify on this computer</button>
+          </div>
+        </div>
       </div>
       <div id="sharing" hidden>
         <label>Local HTTP server port<input id="port" type="number" placeholder="3000" min="1024" max="65535"></label>

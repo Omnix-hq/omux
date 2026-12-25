@@ -258,3 +258,49 @@ test('paired phone opens only the current Codex question during trusted access',
   assert.ok((await decide(updated)).error);
   assert.deepEqual(writes,[open,'\x1b[B','\r','Green','y']);
 });
+
+test('an authenticated reconnect restores the same timed grant and only live sockets count', {timeout:10000}, async t=>{
+  const dir=fixture(t);
+  const {phoneHost}=require('../src/phone-host.cjs');
+  const desktop=phoneHost({
+    userData:dir,folder:()=>dir,terminals:{running:()=>true},
+    layout:()=>({active:'project',tabs:[{id:'project',tree:{id:'shell'}}]}),
+    window:{isFocused:()=>true},dialog:{showMessageBox:async()=>({response:1})}
+  },{app:{},powerMonitor:new (require('node:events').EventEmitter)()},
+  {auth:{authorized:()=>true,state:()=>({}),stop(){}},node:process.execPath,loopback:true});
+  t.after(()=>desktop.stop());
+  await desktop.action('start',{address:host,mode:'strict',minutes:480,workspaceID:'project'});
+  const waitFor=async predicate=>{
+    for(let i=0;i<200;i++){
+      const state=await desktop.action('state');
+      if(predicate(state))return state;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    assert.fail('mobile connection state did not settle');
+  };
+  const url=new URL((await waitFor(s=>s.link)).link);
+  const invite=await connect(Number(url.searchParams.get('port')),Buffer.from(url.hash.slice(1),'base64url'));
+  t.after(()=>invite.destroy());
+  const {publicKey,privateKey}=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const result=await send(invite,'redeem',publicKey.export({type:'spki',format:'der'}).subarray(-65));
+  const reconnect=async()=>{
+    const socket=await connect(result.pairingPort,Buffer.from(result.pairingKey,'base64'));
+    t.after(()=>socket.destroy());
+    const reply=await send(socket,'authenticate',crypto.sign('sha256',exporter(socket,'device-proof',32),privateKey));
+    assert.equal(reply.computerName,os.hostname().slice(0,120));
+    return socket;
+  };
+  const first=await reconnect();
+  const initial=await waitFor(s=>s.connected);
+  const grant=(await send(first,'list')).trustedSession;
+  assert.ok(grant);
+  first.destroy();
+  assert.equal((await waitFor(s=>!s.connected)).paired,true);
+  const second=await reconnect();
+  assert.equal((await waitFor(s=>s.connected)).trustedUntil,initial.trustedUntil);
+  assert.equal((await send(second,'list')).trustedSession,grant);
+  await desktop.action('endControl');
+  const last=await send(second,'list');
+  assert.equal(last.viewOnly,true);
+  assert.equal(last.trustedSession,undefined);
+});

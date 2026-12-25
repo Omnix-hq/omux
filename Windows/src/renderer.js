@@ -198,7 +198,7 @@
     const mobile = byId('mobile');
     const syncPhone = () => {
       mobile.title = mobile.textContent;
-      mobile.classList.toggle('connected', mobile.textContent !== 'Mobile access');
+      mobile.classList.toggle('connected', mobile.dataset.connected === 'true');
       if (!mobile.querySelector('svg')) mobile.prepend(icon('phone'));
     };
     syncPhone();
@@ -240,7 +240,10 @@
     close.setAttribute('aria-label',close.title);
     chip.append(icon('terminal'),name,close);
     const toolbar = document.querySelector('.toolbar');
-    toolbar.prepend(chip);
+    const explain = button('Explain', () => panes.get(activeTab().active)?.explain.click());
+    explain.id = 'explain-active';
+    explain.hidden = true;
+    toolbar.prepend(chip, explain);
     host.before(toolbar);
     const label = rail.querySelector('strong');
     label.textContent = 'Windows';
@@ -691,6 +694,8 @@
     const id = pane.model.id;
     const resumeOnly = resumePanes.delete(id);
     pane.session = id;
+    pane.readScreen?.dispose();
+    pane.readScreen = null;
     pane.cols = Math.min(500, pane.terminal.cols);
     pane.rows = Math.min(300, pane.terminal.rows);
     const target = { cols: pane.cols, rows: pane.rows };
@@ -756,7 +761,14 @@
     else terminalExited(pane, id, code);
   });
 
+  function syncExplain() {
+    // The single-pane header is hidden. Keep Explain in the toolbar without resizing the PTY.
+    const tab=activeTab();
+    byId('explain-active').hidden=!tab.tree.id || panes.get(tab.active)?.explain.hidden!==false;
+  }
+
   function markSelected() {
+    syncExplain();
     const active = activeTab().active;
     for (const [id, pane] of panes) pane.element.classList.toggle('selected', id === active);
   }
@@ -867,6 +879,8 @@
     });
     pane.usePowerShell.hidden = true;
     const state = codexStatus();
+    let displayedApproval=false, explicitApproval=false;
+    pane.pendingApproval = () => explicitApproval || displayedApproval;
     const screen = () => {
       const buffer = terminal.buffer.active;
       return Array.from({length:terminal.rows}, (_,index) =>
@@ -876,7 +890,7 @@
     const explain = button('Explain', async () => {
       if (explain.hidden || review) return;
       const request = state.snapshot().attentionID;
-      const lines = state.snapshot().codexAction === 'permission' ? screen() : null;
+      const lines = pane.pendingApproval() ? screen() : null;
       const selection = terminal.getSelection();
       const prompt = await api.workspace.explain(lines,selection.length <= 65536 ? selection : '').catch(report);
       const changed = () => request !== state.snapshot().attentionID || (lines && !prompt?.selected && lines.join('\n') !== screen().join('\n'));
@@ -913,9 +927,18 @@
       };
       dialog.showModal();
     });
+    pane.explain=explain;
     const updateExplain = () => {
-      explain.hidden = state.snapshot().codexAction !== 'permission' && !terminal.hasSelection();
+      explain.hidden = !pane.pendingApproval() && !terminal.hasSelection();
+      syncExplain();
     };
+    terminal.onWriteParsed(() => {
+      const shown=!!pane.session && !pane.replaying && state.awaitingPrompt() && visibleApproval(screen());
+      if (displayedApproval===shown) return;
+      displayedApproval=shown;
+      updateExplain();
+      updateStatuses();
+    });
     terminal.onSelectionChange(updateExplain);
     updateExplain();
     header.append(title, paneMessage, pane.retry, pane.usePowerShell, explain, close);
@@ -942,6 +965,8 @@
       const last = state.snapshot().attentionID;
       state.update(kind,value);
       const next = state.snapshot();
+      explicitApproval=!pane.replaying && next.codexAction==='permission';
+      if (!state.awaitingPrompt()) displayedApproval=false;
       updateExplain();
       if (last === next.attentionID) return;
       review?.close();
@@ -1171,21 +1196,25 @@
     workspace.tabs.forEach((tab, index) => {
       const select = tabs.children[index]?.firstElementChild;
       if (!select) return;
-      const states = leaves(tab.tree).map(model => {
+      const models = leaves(tab.tree);
+      const pending = models.filter(model => panes.get(model.id)?.pendingApproval()).length;
+      const states = models.map(model => {
         const pane = panes.get(model.id);
         if (!pane) return 'Ready';
-        if (pane.attention) return 'Attention';
+        if (pane.attention || pane.pendingApproval()) return 'Attention';
         const state = pane.element.dataset.state;
         if (state === 'running') return Date.now() - pane.lastActivity < 15000 ? 'Running' : 'Idle';
         return ({ error: 'Error', exited: 'Done', starting: 'Starting' })[state] || 'Ready';
       });
       const status = ['Attention', 'Error', 'Running', 'Starting', 'Idle', 'Ready', 'Done'].find(value => states.includes(value));
-      if (select.dataset.status !== status) {
+      if (select.dataset.status !== status || select.dataset.pending !== String(pending)) {
+        select.dataset.pending = String(pending);
         select.dataset.status = status;
         const activity = select.querySelector('.activity');
-        activity.textContent = status === 'Attention' ? 'Needs attention' : status;
+        activity.textContent = pending ? (pending === 1 ? 'Approval needed' : pending+' approvals needed')
+          : status === 'Attention' ? 'Needs attention' : status;
         if (status === 'Attention') activity.prepend(icon('bell'));
-        select.setAttribute('aria-label', select.title + ', ' + status);
+        select.setAttribute('aria-label', select.title + ', ' + activity.textContent);
       }
     });
     const unread = tabs.querySelectorAll('[data-status="Attention"]').length;
@@ -1351,26 +1380,27 @@
     if (!event.repeat) action();
   }, true);
 
-  // Only capture xterm's rendered buffer while a device is paired.
-  window.addEventListener('omux-snapshot', () => {
+  // Read only the requested pane. Polling the workspace list never copies scrollback.
+  api.terminal.onPhoneScreen?.(({ticket,id,options})=>{
+    const pane=sessions.get(id);
+    let frame=null;
+    if (pane && pane.session===id && !pane.starting) {
+      pane.readScreen ??= mobileScreen.reader(pane.terminal);
+      frame=pane.readScreen(options);
+    }
+    api.phone('screen-result',{ticket,frame}).catch(report);
+  });
+  window.addEventListener('omux-snapshot', event => {
     if (!workspace) return;
     const names = titles();
     const frames = [];
     for (const tab of workspace.tabs) {
+      if (event.detail && tab.id !== event.detail) continue;
       for (const model of leaves(tab.tree)) {
         const pane = panes.get(model.id);
         if (!pane?.session) continue;
-        const buffer = pane.terminal.buffer.active;
-        const lines = [], scrollback = [];
-        let budget = 100000;
-        for (let row = buffer.length - 1; row >= Math.max(0,buffer.baseY - 400); row--) {
-          const text = buffer.getLine(row)?.translateToString(true) || '';
-          budget -= text.length + 2;
-          if (budget < 0) break;
-          (row < buffer.baseY ? scrollback : lines).unshift(text);
-        }
         frames.push({id:pane.session,workspaceID:tab.id,workspaceName:names.get(tab.id),
-          profile:model.profile,gitBranch:project(tab).branch || '',isRunning:true,lines,scrollback,
+          profile:model.profile,gitBranch:project(tab).branch || '',isRunning:true,
           title:pane.title.textContent, columns:pane.terminal.cols, rows:pane.terminal.rows,
           activity:Date.now() - pane.lastActivity < 15000 ? 'working' : 'idle'});
       }

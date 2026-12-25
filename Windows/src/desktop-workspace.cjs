@@ -20,7 +20,10 @@ function attachWorkspace({ ipcMain, dialog, window, userData, preview, phoneHost
   const needsCloseConfirmation = sessionRuntime ? terminals.running : terminals.runningOrStarting;
   const file = path.join(userData, 'workspace-v1.json');
   let { workspace, recovery } = loadWorkspace(file);
-  const phone = phoneHost?.({ window, dialog, userData, terminals, folder: id => terminals.directory(id) ?? workspace.folder ?? require('node:os').homedir() });
+  const phone = phoneHost?.({
+    window, dialog, userData, terminals, layout: () => workspace,
+    folder: id => terminals.directory(id) ?? workspace.folder ?? require('node:os').homedir()
+  });
   stop.phone = phone;
   stop.hasLive = terminals.hasLive;
   let needsProjectLocation = workspace.folder !== null && !isDirectory(workspace.folder);
@@ -165,12 +168,16 @@ function attachWorkspace({ ipcMain, dialog, window, userData, preview, phoneHost
       if (stopping) throw new Error('The workspace is closing.');
       if (switchingProject) throw new Error('A project switch is in progress. Try again when it finishes.');
       return terminals.start(request, checked(request?.folder)).then(shell => {
+        if (shell) phone?.resizeTerminal?.(request.id,request.cols,request.rows);
         if (shell?.history) phone?.observeOutput(request.id, shell.history);
         return shell;
       });
     },
     'terminal:write': (id, value) => terminals.write(id, value),
-    'terminal:resize': (id, cols, rows) => terminals.resize(id, cols, rows),
+    'terminal:resize': (id, cols, rows) => {
+      terminals.resize(id, cols, rows);
+      if (terminals.running(id)) phone?.resizeTerminal?.(id,cols,rows);
+    },
     'terminal:running-count': ids => {
       if (!Array.isArray(ids) || ids.length > MAX_PANES || !ids.every(isID)) {
         throw new Error('Invalid terminal close request.');

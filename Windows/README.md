@@ -48,7 +48,7 @@ Open **Omnix** in the sidebar after signing in. Select a workspace or subspace, 
 
 **GitHub** lists repository issues using an authenticated GitHub CLI. Select an issue state, filter by title and load more pages. **Changes** opens the unstaged diff. Use the command palette for staged changes. Use **Share with phone** for a ten-minute snapshot of the displayed list or diff. In a commit or PR draft, **Import phone draft** retrieves text for the same shared diff. Review it locally before copying.
 
-Strict Mode restores the window when phone input or a transfer needs approval. **Deny** is the default. Prompts expire after 90 seconds. Lock or suspend stops access.
+Open **Mobile access** to check the connection, pause control or disconnect the phone. A paired phone can be offline. Lock or suspend stops access when the desktop receives the system event.
 
 ### Resume running terminals
 
@@ -105,13 +105,27 @@ Select a workspace and use **Rename**, **Move up** or **Move down** in the sideb
 
 ## Connect Android to Windows
 
-**Trusted Session** is optional for a phone paired in **Strict Mode**. In Mobile Access, select that phone and choose 15 minutes, 1 hour or 8 hours. On Mac, turn off Current workspace only before pairing for control. On Android 11 or later, tap Unlock, verify with a strong biometric, then tap again to send. Returning from the background requires verification again. If unavailable, choose End trust now on the desktop to return to Strict Mode. Older clients still need desktop approval.
+These steps apply to Windows and Linux. Sign in from **Account** and open **Mobile access**.
 
-Trust allows commands as your desktop user across all open terminals. The biometric check is local to the Android app. A compromised phone could send commands during the grant. File uploads still require desktop review. Supported Codex command decisions can be made on the phone during a Trusted Session if you separately enable **Allow Codex approvals** on Mac or choose **Trust input and Codex command decisions** on Windows or Linux. Other permission and sign-in prompts stay on the computer. Shell text can perform sensitive actions that Omux cannot identify. Expiry or End trust now returns to per-action review. Revoke or disconnect to remove access entirely. Locking the desktop or quitting ends trust. Running jobs continue.
+1. Choose a reachable private IPv4 address, a Tailscale address or **Built-in Tailscale**. For a local connection use the same private network. Built-in Tailscale saves its identity and disconnects when sharing stops. An existing system connection stays on.
+2. Leave **Current workspace only** checked to share its split panes. Switching workspaces on the desktop keeps the original scope. Clear the checkbox to share all workspaces, including ones opened later. Scope limits which terminals are visible. A shell can still run commands as your desktop user.
+3. Choose an access mode from the table. For control, select 15 minutes, 1 hour, 8 hours, 10 hours, 12 hours or **Custom** for 1–1,440 minutes.
+4. Choose **Create Invitation** and scan the QR code in Omnix on Android within two minutes. Compare the codes and approve only your phone. The timer starts after the phone authenticates. Use the phone’s biometric unlock when prompted.
+5. Check **Allow Agent Approvals** to allow supported Codex command decisions. You can change this during control. Sign-in and unsupported prompts stay on the computer.
 
-Use a preview with **Mobile access** and a matching Android companion. On the PC, choose a reachable private IPv4 address or **Built-in Tailscale**, then choose View Only or Strict Mode. Authorize Tailscale if prompted. Scan the invitation in Omnix on Android within two minutes. Compare the code and approve only your phone. Strict Mode allows reviewed commands and file writes across all open terminals. Pair one phone per session. Stopping access, locking Windows or quitting ends the pairing.
+| Mode | What the phone can do |
+| --- | --- |
+| View Only | Read terminal output and scroll through available history. |
+| Strict Mode | Send input and upload files. Every 30 minutes control pauses until you request an Omnix email code and enter it on this computer. Verification keeps the original end time. |
+| Approve Mode | Send input and upload files until the timer ends, without desktop check-ins. |
 
-With control enabled, share a local development server port for up to 15 minutes. Stop sharing before switching servers on the same port.
+A network interruption leaves your phone paired. Reconnect from the phone while Omux is still running. **End control** or timer expiry leaves the phone read-only. Use an email code on the desktop to restart control with the original mode and duration. Agent approvals start off again. Email verification requires connectivity to Omnix. Disconnect and pair again to change the workspace scope or access mode, or after quitting Omux.
+
+While control is active you can explicitly share a local development server port for up to 15 minutes. Stop sharing before switching servers. A control pause ends the shared preview.
+
+### Reviewing a command
+
+A workspace with an outstanding permission prompt keeps its approval indicator after you focus the pane or clear notifications. Choose **Explain** in the pane header or single-pane toolbar and expand **Show command** to check what will run. A prompt detected from visible terminal text alone requires local review.
 
 ### Received files
 

@@ -161,7 +161,9 @@ function uploads(userData, paste) {
   return {
     checked,rename,remove,preview,
     list: () => saved, clear() { saved = []; remember(); },
-    discard, stop() { for (const key of active.keys()) discard(key); for (const file of temporary.keys()) expire(file); },
+    discard,
+    cancelTransfers() { for (const key of active.keys()) discard(key); },
+    stop() { for (const key of active.keys()) discard(key); for (const file of temporary.keys()) expire(file); },
     receive(id, req, session) {
       try { return transfer(id,req,session); }
       catch { discard(id); return {error:'Upload failed. Check the file name, folder and size.'}; }
