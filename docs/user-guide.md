@@ -67,7 +67,9 @@ Open the Files panel on the right to browse the active workspace folder. Its men
 
 ![Omux on macOS showing the running demo terminal, the demo.py editor tab, and the Files panel](screenshots/macos-editor.jpg)
 
-Drag an image from Finder onto a local terminal running Codex, or paste a copied screenshot with **⌘V**. Omux sends the image as a terminal paste so the composer can attach it to the draft.
+Drag an image from Finder onto a local terminal running Codex, or paste a copied screenshot with **⌘V**. Omux sends the image as a terminal paste so the composer can attach it to the draft. To attach an image in another workspace, drag it from Finder or the Files panel and drop it on the workspace name in the Windows sidebar. This selects the workspace and pastes into its focused local terminal. To choose a different pane, hold the image over the workspace name until it opens, then drop it on the desired terminal. The original file stays in place.
+
+Automatic workspace names use the Git checkout folder, so linked worktrees keep their own names. When a local Codex session reports a different project folder, the sidebar and terminal status bar show that folder. The shell’s working directory and Files panel stay unchanged.
 
 Drag across terminal text to select it, then press **⌘C** to copy. Hold **Option** while dragging to send the drag to a terminal program that uses mouse input.
 

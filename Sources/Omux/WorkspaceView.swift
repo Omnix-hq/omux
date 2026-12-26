@@ -95,6 +95,34 @@ struct ToolButtonStyle: ButtonStyle {
     }
 }
 
+private struct WorkspaceAttachmentDrop: ViewModifier {
+    let model: AppModel
+    let workspace: Workspace
+    @ViewState private var targeted = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if targeted, workspace.attachmentTarget != nil {
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onDrop(of: TerminalAttachments.sidebarTypes, isTargeted: $targeted) { providers in
+                guard TerminalAttachments.receiveDrop(providers, into: workspace) else { return false }
+                model.select(workspace)
+                return true
+            }
+            .task(id: targeted) {
+                guard targeted, workspace.id != model.selectedWorkspaceID else { return }
+                do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+                guard targeted, model.workspaces.contains(where: { $0 === workspace }) else { return }
+                model.select(workspace)
+            }
+    }
+}
+
 struct WorkspaceView: View {
     @Bindable var model: AppModel
     let windows: WorkspaceWindows
@@ -541,6 +569,7 @@ struct WorkspaceView: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(workspace.title)
+                            .truncationMode(.middle)
                             .font(.system(size: 12, weight: active ? .semibold : .medium))
                             .foregroundStyle(active ? .white : Palette.text)
                             .lineLimit(1)
@@ -608,6 +637,7 @@ struct WorkspaceView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(SidebarRowStyle(selected: false, hoverBackground: active ? .white.opacity(0.12) : Palette.chrome))
+            .modifier(WorkspaceAttachmentDrop(model: model, workspace: workspace))
             .help(workspace.sidebarFolder.path)
             .accessibilityAddTraits(active ? [.isSelected] : [])
             .accessibilityValue(pending > 0 ? approvalLabel :
@@ -687,11 +717,15 @@ struct WorkspaceView: View {
             Image(systemName: surface.icon)
             switch surface.content {
             case .terminal(let terminal):
-                Text(terminal.connection?.title ?? terminal.directory.path(percentEncoded: false))
+                let status = switch terminal.connection {
+                case nil, .agent: terminal.displayDirectory.path(percentEncoded: false)
+                case let connection?: connection.title
+                }
+                Text(status)
                     .font(.system(size: 11, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(terminal.directory.path)
+                    .help(terminal.displayDirectory.path)
                 if !terminal.isRunning {
                     Text(terminal.exitCode.map { "Exited (\($0))" } ?? "Exited")
                 }
@@ -935,6 +969,7 @@ struct ExplorerView: View {
             }
             .buttonStyle(SidebarRowStyle(selected: selected))
             .accessibilityAddTraits(selected ? [.isSelected] : [])
+            .onDrag { NSItemProvider(object: item.url as NSURL) }
             .help(item.name)
             .contextMenu {
                 if item.isFolder { folderActions(item.url) }
