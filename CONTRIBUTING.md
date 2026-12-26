@@ -2,6 +2,16 @@
 
 Read the [code of conduct](CODE_OF_CONDUCT.md) before participating. Use [GitHub Issues](https://github.com/Omnix-hq/omux/issues) for bugs and feature requests, [Q&A](https://github.com/Omnix-hq/omux/discussions/14) for questions, and the [decision log](https://github.com/Omnix-hq/omux/discussions/13) for design proposals. Use the [security policy](SECURITY.md) for vulnerabilities.
 
+## Label a contribution
+
+When opening a PR, check exactly one box under **Change type** in the [PR template](.github/pull_request_template.md). Choose the main purpose of the change. For example, use `bug` for a fix that includes a regression test and `type: testing` for a test-only change. If you omitted the checklist, copy it back into the PR description and edit the selection. No new commit is needed.
+
+The **Issue and PR labels** workflow applies your choice, even for forks. Editing the checklist replaces the previous change type. It also suggests areas and platforms from changed paths. Maintainers manage release overrides, priority and difficulty separately.
+
+Bug reports and feature requests receive their template labels. Unclassified issues receive `needs-triage`. Title hints can add relevant area and platform labels. Maintainers can rerun **Actions → Issue and PR labels → Run workflow** on `main` to create missing labels without overwriting existing colors or descriptions.
+
+For merge enforcement, require the **PR change type** commit status from GitHub Actions in the main branch ruleset after the first PR run. The workflow reads PR metadata and never runs contributor code with its write token.
+
 ## Build and test
 
 For the Windows desktop scaffold, follow [Windows/README.md](Windows/README.md).
