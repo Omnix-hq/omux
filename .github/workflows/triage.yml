@@ -1,0 +1,33 @@
+name: Contributor welcome and review signals
+on:
+  issues:
+    types: [opened, reopened, edited]
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions: {}
+concurrency:
+  group: triage-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    if: github.event_name == 'issues' || github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      # Metadata only. Never load the PR head or execute a contributor's code with this token.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Assess changes and welcome first PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WELCOME: ${{ vars.WELCOME_FIRST_PRS != 'false' }}
+        run: python3 -B .github/scripts/insights.py event

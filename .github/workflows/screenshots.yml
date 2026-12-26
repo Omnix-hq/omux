@@ -1,0 +1,58 @@
+name: Documentation previews
+on:
+  schedule:
+    - cron: '5 7 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'Windows/**'
+      - '.github/scripts/desktop-preview.cjs'
+      - '.github/scripts/renderer-budget.cjs'
+      - '.github/workflows/screenshots.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'Windows/**'
+      - '.github/scripts/desktop-preview.cjs'
+      - '.github/scripts/renderer-budget.cjs'
+      - '.github/workflows/screenshots.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install isolated Chromium tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund --ignore-scripts playwright@1.61.0
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+          echo "NODE_PATH=$RUNNER_TEMP/browser/node_modules" >> "$GITHUB_ENV"
+      - name: Render documentation images from fixtures
+        env:
+          OMNIX_PREVIEWS: ${{ github.workspace }}/reports/screenshots
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          mkdir -p "$OMNIX_PREVIEWS"
+          npm ci --prefix Windows --ignore-scripts --no-audit
+          npm run build --prefix Windows
+          node .github/scripts/desktop-preview.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: documentation-previews
+          path: reports/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 14

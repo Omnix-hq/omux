@@ -20,6 +20,7 @@ TYPES = {
     "maintenance": ("c5def5", "Maintain dependencies, tooling or CI"),
 }
 CATALOG = {
+    "roadmap: approved": ("0e8a16", "Approved by maintainers for the public roadmap"),
     **TYPES,
     "needs-triage": ("fbca04", "Review and classify this issue"),
     "type: tracking": ("d4c5f9", "Coordinate related issues"),
