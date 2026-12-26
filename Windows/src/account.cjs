@@ -9,12 +9,22 @@ function account(userData, safeStorage, shell, project, http = fetch) {
   function secure() {
     return safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend?.() !== 'basic_text');
   }
+  function persist(candidate) {
+    if (!secure()) throw Error();
+    const bytes=safeStorage.encryptString(JSON.stringify(candidate));
+    const temporary=file+'.'+crypto.randomUUID()+'.tmp';
+    try {
+      fs.writeFileSync(temporary,bytes,{mode:0o600,flag:'wx'});
+      fs.renameSync(temporary,file);
+    } catch (error) {
+      try { fs.unlinkSync(temporary); } catch {}
+      throw error;
+    }
+  }
   function save() {
     if (!session) return;
     dirty = true;
-    if (!secure()) throw Error();
-    fs.writeFileSync(file+'.tmp',safeStorage.encryptString(JSON.stringify(session)), {mode:0o600});
-    fs.renameSync(file+'.tmp',file);
+    persist(session);
     dirty = false;
     issue = '';
   }
@@ -22,8 +32,9 @@ function account(userData, safeStorage, shell, project, http = fetch) {
     try { session = JSON.parse(safeStorage.decryptString(fs.readFileSync(file))); }
     catch { issue = 'Cannot unlock this sign-in. Retry under the original desktop profile.'; }
   }
-  async function token(grant, fields) {
-    if (busy) return busy;
+  async function token(grant, fields, verifying) {
+    // A concurrent refresh cannot serve as proof of a new desktop check.
+    if (busy) return verifying ? false : busy;
     busy = (async () => {
       const response = await http(grant==='email' ? url+'verify' : url+'token?grant_type='+grant, {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(10000),
@@ -31,13 +42,30 @@ function account(userData, safeStorage, shell, project, http = fetch) {
       });
       const data = await response.json();
       if (!response.ok || !data.refresh_token || !data.access_token || !data.user?.id || !(data.expires_in > 0)) {
+        if (verifying) return false;
         issue = response.status === 400 ? 'Verify your account again.' : 'Unable to connect. Retry later.';
         return;
       }
-      session = {user:data.user.id,refresh:data.refresh_token, access:data.access_token, expires:Date.now()+data.expires_in*1000,
+      if (verifying && (verifying !== session || data.user.id !== verifying.user)) return false;
+      const candidate = {user:data.user.id,refresh:data.refresh_token, access:data.access_token, expires:Date.now()+data.expires_in*1000,
         name:data.user.email || data.user.id};
-      save();
-    })().catch(() => { issue = dirty ? 'Unable to save sign-in. Retry before quitting.' : 'Unable to connect. Retry later.'; })
+      if (verifying) {
+        // A checkpoint is optional for the existing login. Commit it only after durable storage succeeds.
+        persist(candidate);
+        session=candidate;
+        dirty=false;
+        issue='';
+      } else {
+        // A refresh may have rotated the old token. Keep the replacement for save retries.
+        session=candidate;
+        save();
+      }
+      return true;
+    })().catch(() => {
+      // A failed checkpoint leaves the paired phone read-only and the prior login intact.
+      if (verifying && session===verifying) return false;
+      issue = dirty ? 'Unable to save sign-in. Retry before quitting.' : 'Unable to connect. Retry later.';
+    })
       .finally(() => { busy = null; });
     return busy;
   }
@@ -51,6 +79,11 @@ function account(userData, safeStorage, shell, project, http = fetch) {
   interval.unref();
   maintain();
   return {
+    owner: () => session?.user,
+    async verifyControl(code) {
+      if (!session?.name || !secure() || typeof code !== 'string' || !/^\d{6,10}$/.test(code)) return false;
+      return !!await token('email',{email:session.name,token:code,type:'email'},session);
+    },
     authorized: () => !!session?.access && session.expires > Date.now() && !issue,
     state: () => ({ name:session?.name, issue, waiting:!!busy || !!pending && pending.until > Date.now() }),
     async work({kind,id,projectID,previous,item,assigned,source}) {

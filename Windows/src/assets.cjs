@@ -6,6 +6,7 @@ const resources = new Map([
   ['/updates.js', ['updates.js', 'text/javascript; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/mobile-screen.js', ['mobile-screen.js', 'text/javascript; charset=utf-8']],
   ['/mobile.js', ['mobile.js', 'text/javascript; charset=utf-8']],
   ['/qrcode.js', ['qrcode.js', 'text/javascript; charset=utf-8']],
   ['/codex-status.js', ['codex-status.js', 'text/javascript; charset=utf-8']],

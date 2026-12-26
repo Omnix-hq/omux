@@ -2,10 +2,17 @@
 const tls = require('node:tls');
 const crypto = require('node:crypto');
 const net = require('node:net');
+const os = require('node:os');
 const cipher = 'ECDHE-PSK-CHACHA20-POLY1305';
 const tunnels = new Set();
 const identity = 'omux-mobile-v2';
 const exporter = (socket, label, size) => socket.exportKeyingMaterial(size, 'EXPORTER-omux-' + label + '-v2', Buffer.alloc(0));
+
+function computerName(value) {
+  // Android measures its 120-character limit in UTF-16 code units.
+  const clean=value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,'').trim();
+  return clean.slice(0,120).replace(/[\uD800-\uDBFF]$/,'').trimEnd() || 'Computer';
+}
 
 function listener(host, key, accept) {
   const sockets = new Set();
@@ -113,7 +120,8 @@ async function start(host, ask, event) {
               invite.stop();
               event({ paired: true });
             }
-            return { accepted: true, viewOnly: approval.viewOnly };
+            event({ authenticated: connection });
+            return { accepted: true, viewOnly: approval.viewOnly, computerName: computerName(os.hostname()) };
           }
           if (approval.viewOnly && !['list','screen','reviewSnapshot'].includes(req.operation)) return { error: 'View-only access' };
           const response = await ask({ type: 'request', connection, request: req });
@@ -163,4 +171,4 @@ if (require.main === module) {
   start(process.argv[2], ask, event => process.send(event))
     .then(({ port, key }) => process.send({ port, key })).catch(() => process.exit(1));
 }
-module.exports = { timeoutFor, start, cipher, identity, exporter };
+module.exports = { timeoutFor, start, cipher, identity, exporter, computerName };

@@ -135,7 +135,7 @@ Scroll terminal output with two fingers, or with one finger on Android. Use **Ju
 
 Command-Q waits for an in-progress session refresh and retries a pending Keychain save. If saving fails, cancel quitting and choose **Account → Save Sign-In Again**. Quitting ends live mobile connections. **Sign Out** removes the saved account.
 
-On Windows 11 x64 previews with **Mobile access**, scan the PC invitation in Omnix on Android and confirm the matching code on Windows. Pair again after locking Windows or quitting. Full control enables uploads to the project folder, **Received** in Explorer, **Sent files** on Android and sharing a local development server for up to 15 minutes. Older Windows builds without this control support local workspaces only.
+On Windows and Linux, open **Mobile access**, select a network, workspace scope and mode, then choose **Create Invitation**. Scan the QR code in Omnix on Android and confirm the matching code on the desktop. In Strict Mode, request an Omnix email code and enter it on the desktop every 30 minutes. Reconnecting keeps the original timer. **End control** keeps the phone paired and read-only. Restarting control requires a new code. Pair again if locking or quitting ended mobile access. See the [desktop pairing guide](../Windows/README.md#connect-android-to-windows).
 
 On Mac and Windows, choose **Received** to copy a path or reveal a file. **Open** previews supported files in the right panel. Double-click the filename to rename it in place. **Delete** asks before moving the file to Trash or the Recycle Bin. Clearing history keeps the files. The phone retains the original transfer path after desktop changes. On Android, open **Sessions → Sent files** or **Options → Sent files** inside a terminal. Select a file and choose **Copy path** or, inside a writable terminal, **Paste in terminal**. Review the pasted path before pressing Enter. The phone list is scoped to the current account and computer pairing. Pairing again with a new QR code can start a new list.
 
@@ -153,7 +153,7 @@ Check the original prompt before deciding. Output may wrap or be shortened by th
 
 ### Review Codex commands away from your computer
 
-On Mac, choose **Strict Mode** or **Approve Mode** and enable **Allow Agent Approvals** while pairing or under **Paired Phones**. Leave it off to keep agent decisions on the Mac. On Windows or Linux, start a trusted session and choose **Trust input and Codex command decisions**. Only pair a phone you trust. A writable terminal can execute shell commands even with agent approvals off.
+On Mac, choose **Strict Mode** or **Approve Mode** and enable **Allow Agent Approvals** while pairing or under **Paired Phones**. Leave it off to keep agent decisions on the Mac. On Windows or Linux, enable **Allow Agent Approvals** when pairing or during active control in **Mobile access**. Only pair a phone you trust. A writable terminal can execute shell commands even with agent approvals off.
 
 In Omnix on Android, open **Omux → Inbox**, choose the pending terminal and read the command. Tap **Review request**, then **Allow** or **Disallow**. On iOS, open **Notifications** or review the command in its terminal. Verify with a strong biometric on Android 11 or later, or use Face ID or Touch ID on iPhone. Verify again after five minutes without a protected action or when the connection or grant changes. The computer rejects changed or previously answered prompts. Sign-in and unsupported permissions stay on the computer.
 

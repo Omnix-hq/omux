@@ -99,6 +99,7 @@ struct RemoteReply: Codable {
     var screen: TerminalSnapshot?
     var error: String?
     var accepted: Bool?
+    var computerName: String?
     var reviewID: UUID?
     var reviewRows: [[String]]?
     var supportsReview: Bool?

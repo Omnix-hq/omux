@@ -12,6 +12,7 @@ public final class RemoteTerminalClient {
     private var connected = false
     private var deviceKey: P256.Signing.PrivateKey?
     private var connecting = false
+    public private(set) var computerName: String?
     public private(set) var isViewOnly = true
     public private(set) var accessNotice: String?
     public private(set) var trustedSession: UUID?
@@ -54,6 +55,7 @@ public final class RemoteTerminalClient {
             let signature = try key.signature(for: material).derRepresentation
             let reply = try await request(.authenticate, bytes: signature)
             guard reply.accepted == true else { throw RemoteSessionError.invalidMessage }
+            computerName = reply.computerName
             isViewOnly = reply.viewOnly ?? true
             return credential
         } catch {
@@ -115,6 +117,7 @@ public final class RemoteTerminalClient {
             guard let self else { return }
             let wasConnected = self.connected
             self.connected = false
+            self.computerName = nil
             self.peer = nil
             self.ready?.resume(throwing: failure)
             self.ready = nil

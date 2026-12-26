@@ -84,6 +84,11 @@ dialog button { margin:4px 6px 4px 0; }
 #connection p, #protect p { line-height:1.5; color:#bac6d7; }
 #connection label, #connection select, #connection input { display:block; width:100%; margin:8px 0; }
 #connection select, #connection input { font:inherit; background:#101216; padding:9px; color:inherit; border:1px solid #435063; border-radius:7px; }
+#connection .access-check { display:flex; align-items:center; gap:9px; margin:14px 0 4px; }
+#connection .access-check input { width:17px; height:17px; margin:0; accent-color:#4d98ff; }
+#connection #pair p { overflow-wrap:anywhere; margin:6px 0 12px; font-size:13px; }
+#connection #phone-status { color:inherit; font-size:14px; }
+#access-summary, #control-panel { padding-top:12px; border-top:1px solid var(--border); }
 #connection .primary { background:#2862b8; padding:7px 14px; }
 #qr { display:block; margin:16px auto; max-width:95%; }
 #phone-error { color:#ffb3a7; }

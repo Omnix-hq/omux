@@ -41,15 +41,34 @@ module.exports={reviewText,codexStatus};
 // One authenticated pairing per desktop worker. Never persist grants.
 function timedAccess(now=Date.now, ticks=()=>performance.now()) {
   let grant;
-  function active() {
+  function session() {
     if (grant && (now() >= grant.until || ticks() >= grant.deadline)) grant=null;
+    if (grant && (now() >= grant.checkAt || ticks() >= grant.checkTick)) grant.paused=true;
     return grant;
   }
+  function active() {
+    return session()?.paused ? null : grant;
+  }
+  function renew() {
+    grant.id=require('node:crypto').randomUUID();
+    grant.paused=false;
+    const interval=30*60000;
+    const check=grant.strict && now()+interval < grant.until && ticks()+interval < grant.deadline;
+    grant.checkAt=check ? now()+interval : undefined;
+    grant.checkTick=check ? ticks()+interval : undefined;
+  }
   return {
-    start(minutes,commands=false) {
-      if (![15,60,480].includes(minutes)) throw Error('Invalid duration');
+    session,
+    verify(id) {
+      if (!session()?.paused || grant.id!==id) return false;
+      renew();
+      return true;
+    },
+    start(minutes,commands=false,strict=false) {
+      if (!Number.isInteger(minutes) || minutes<1 || minutes>1440) throw Error('Invalid duration');
       const ms=minutes*60000;
-      grant={commands,id:require('node:crypto').randomUUID(),until:now()+ms,deadline:ticks()+ms};
+      grant={commands,strict,until:now()+ms,deadline:ticks()+ms};
+      renew();
     },
     end(){grant=null;},
     active,
@@ -190,6 +209,6 @@ function commandReview() {
     pending=undefined;
     return key;
   }
-  return {inspect,decide};
+  return {inspect,decide,invalidate(){pending=undefined;}};
 }
 module.exports.commandReview=commandReview;

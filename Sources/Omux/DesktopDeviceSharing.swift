@@ -25,8 +25,7 @@ final class DesktopDeviceSharing {
                     let session = try await account.validSession()
                     try Task.checkCancellation()
                     guard host.isAvailable, account.identity?.id == owner else { continue }
-                    let name = String((Host.current().localizedName ?? "Mac").prefix(120))
-                    try await directory.publish(AccountDevice(id: id, name: name.isEmpty ? "Mac" : name),
+                    try await directory.publish(AccountDevice(id: id, name: RemoteSessionHost.localComputerName),
                                                 session: session)
                     publishedOwner = owner
                     if !host.isAvailable { continue }

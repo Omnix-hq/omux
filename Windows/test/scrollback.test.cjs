@@ -36,12 +36,14 @@ test('reattached panes show a scrollback notice only until the shell is restarte
     transcript.append('x'.repeat(length));
     const replay = transcript.snapshot();
     const writes = [];
+    const approvalChecks = [];
     const launches = [{ resumed: true, ...replay }, {}];
     let exit;
     const pane = {
       element: { dataset: {} }, status: { classList: { toggle() {} } }, title: {}, retry: {}, usePowerShell: {},
       terminal: { cols: 80, rows: 24, options: {}, resize() {}, write(data, done) { writes.push(data); done(); } },
       clearRequest() {},
+      refreshApproval() { approvalChecks.push({ replaying:this.replaying, writes:writes.length }); },
       model: { id: 'fixture-pane', profile: 'bash' }, session: null
     };
     const startPane = vm.runInNewContext(`${paneLifecycle}\nstartPane`, {
@@ -70,6 +72,7 @@ test('reattached panes show a scrollback notice only until the shell is restarte
     assert.equal(pane.status.textContent, '');
     assert.equal(pane.status.title, '');
     assert.equal(launches.length, 0);
+    assert.deepEqual(approvalChecks, [{replaying:false, writes:1}]);
     assert.deepEqual(writes, [replay.history]);
   }
 });
