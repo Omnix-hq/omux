@@ -314,9 +314,16 @@ final class Workspace: Identifiable {
         }
     }
 
+    var attachmentTarget: TerminalSession? {
+        guard tmuxMirror == nil, connection?.sshEndpoint == nil,
+              case .terminal(let terminal) = focusedPane.active.content,
+              terminal.isRunning, terminal.view.acceptsLocalAttachments else { return nil }
+        return terminal
+    }
+
     var sidebarFolder: URL {
         if connection == nil, case .terminal(let terminal) = focusedPane.active.content {
-            return terminal.directory
+            return terminal.displayDirectory
         }
         return folder
     }

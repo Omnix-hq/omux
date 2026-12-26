@@ -376,6 +376,11 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     let persistence: PersistentTerminal?
     let connection: WorkspaceConnection?
     private(set) var directory: URL
+    // A resumed Codex thread can be rooted elsewhere than its launching shell.
+    // Never use a displayed path to launch commands or change the saved shell directory.
+    private var hookDirectory: URL?
+    private var footerDirectory: URL?
+    var displayDirectory: URL { isRunning ? hookDirectory ?? footerDirectory ?? directory : directory }
     private(set) var title: String
     private(set) var isRunning = false
     private(set) var exitCode: Int32?
@@ -625,7 +630,14 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         }
     }
 
-    func reportAgentEvent(_ event: AgentHookEvent) {
+    func reportAgentEvent(_ event: AgentHookEvent, directory: URL? = nil) {
+        if event.provider == .codex, connection?.sshEndpoint == nil {
+            if event.kind == .sessionEnd || event.kind == .sessionStart {
+                footerDirectory = nil
+                hookDirectory = nil
+            }
+            if event.kind != .sessionEnd, let directory { hookDirectory = directory }
+        }
         if event.provider == .codex && codexProgramActivity != nil { return }
         let changed = lastHookSession != event.sessionID || agentPermissionPending != (event.kind == .permission)
         lastHookSession = event.sessionID
@@ -637,6 +649,8 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         guard bytes.count <= 120, let payload = String(bytes: bytes, encoding: .utf8) else { return }
         let fields = payload.split(separator: ":")
         if fields == ["state=clear"] {
+            hookDirectory = nil
+            footerDirectory = nil
             approvalDisplay = .inactive
             codexTitleRequiresAction = false
             guard codexProgramActivity != nil else { return }
@@ -741,9 +755,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         }
 
         // A job may run in the background or replace the shell with exec.
-        var name = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        if proc_name(pid, &name, UInt32(name.count)) > 0 {
-            let executable = String(decoding: name.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+        if let executable = Self.processName(pid) {
             let shellName = URL(fileURLWithPath: shell).resolvingSymlinksInPath().lastPathComponent
             if executable != shellName { return true }
         }
@@ -755,6 +767,12 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             guard let info = Self.processInfo(child) else { return false }
             return info.pbi_ppid == UInt32(pid)
         }
+    }
+
+    private static func processName(_ pid: pid_t) -> String? {
+        var name = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return nil }
+        return String(decoding: name.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
     }
 
     private static func processInfo(_ pid: pid_t) -> proc_bsdinfo? {
@@ -786,6 +804,46 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         return directory
     }
 
+    // Without hooks the live Codex footer can be the only place showing the thread folder.
+    // Only inspect the footer at the live edge, never commands, titles or scrollback.
+    private func refreshCodexDirectory() {
+        guard isRunning, connection?.sshEndpoint == nil, hookDirectory == nil else { return }
+        // Some Codex builds do not send OSC 7501. Require their foreground process instead.
+        if !view.codexActive {
+            guard let pid = processID, let info = Self.processInfo(pid),
+                  let foreground = pid_t(exactly: info.e_tpgid), foreground > 0,
+                  Self.processName(foreground) == "codex" else {
+                if footerDirectory != nil { footerDirectory = nil }
+                return
+            }
+        }
+        guard !view.canScroll || view.scrollPosition >= 1 else { return }
+        let terminal = view.getTerminal()
+        guard !terminal.synchronizedOutputActive else { return }
+        let footer = (max(0, terminal.rows - 3)..<terminal.rows).map {
+            text(of: terminal.getLine(row: $0), in: terminal)
+        }
+        guard let path = Self.codexFooterPath(footer) else { return }
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        guard url != footerDirectory,
+              (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { return }
+        footerDirectory = url
+    }
+
+    static func codexFooterPath(_ footer: [String]) -> String? {
+        let lines = footer.filter { !$0.isEmpty }
+        guard let last = lines.last else { return nil }
+        let hasHints = last.contains("? for shortcuts") || last.contains("f2 to view")
+        guard let status = (hasHints ? lines.dropLast() : lines[...]).last else { return nil }
+        let fields = status.components(separatedBy: " · ").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard fields.count >= 2, fields[0].lowercased().hasPrefix("gpt-") else { return nil }
+        let path = fields[1]
+        guard path.hasPrefix("~/") || path.hasPrefix("/"), !path.hasPrefix("//"),
+              !path.contains("…"), !path.contains("..."),
+              !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
+        return (path as NSString).expandingTildeInPath
+    }
+
     private func scheduleDirectoryRefresh() {
         guard !directoryRefreshScheduled else { return }
         directoryRefreshScheduled = true
@@ -793,6 +851,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             guard let self else { return }
             self.directoryRefreshScheduled = false
             self.refreshDirectory()
+            self.refreshCodexDirectory()
         }
     }
 

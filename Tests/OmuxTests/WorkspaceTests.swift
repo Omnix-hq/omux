@@ -558,7 +558,67 @@ func waitForScreen(_ hub: SessionHub, _ id: UUID, containing marker: String) asy
     try Data("gitdir: ../linked\n".utf8).write(to: worktree.appending(path: ".git"))
     try Data("ref: refs/heads/feature/toolbar\n".utf8).write(to: gitDirectory.appending(path: "HEAD"))
 
+    try Data("../main/.git\n".utf8).write(to: gitDirectory.appending(path: "commondir"))
     #expect(GitWorktree.branch(in: nested) == "feature/toolbar")
+    #expect(GitWorktree.repositoryName(in: nested) == "worktree")
+}
+
+@MainActor
+@Test func workspaceFollowsFocusedCodexFolderWithoutChangingShellDirectory() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let project = root.appending(path: "My checkout", directoryHint: .isDirectory)
+    let git = project.appending(path: ".git", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try Data("ref: refs/heads/my-branch\n".utf8).write(to: git.appending(path: "HEAD"))
+    let hub = SessionHub()
+    let id = UUID()
+    let first = TerminalSession(directory: root, workspaceID: id, hub: hub,
+                                localCommand: .init(executable: "/bin/sleep", arguments: ["60"]))
+    let second = TerminalSession(directory: root, workspaceID: id, hub: hub,
+                                 localCommand: .init(executable: "/bin/sleep", arguments: ["60"]))
+    defer { first.close(); second.close() }
+    let left = Pane(Surface(content: .terminal(first)))
+    let right = Pane(Surface(content: .terminal(second)))
+    let workspace = Workspace(id: id, folder: root, tree: .split(UUID(), .right, .leaf(left), .leaf(right)))
+    let term = first.view.getTerminal()
+    term.resize(cols: 200, rows: 24)
+    let status = "\u{1b}]7501;state=working:app=codex\u{7}\u{1b}[23;1HGPT-6.3 Astra high fast · \(project.path) · Investigate"
+        + "\u{1b}[24;1H← for agents · ? for shortcuts"
+    first.view.dataReceived(slice: Array(status.utf8)[...])
+    for _ in 0..<50 where first.displayDirectory != project { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(workspace.sidebarFolder == project)
+    #expect(workspace.title == "My checkout")
+    #expect(workspace.sidebarBranch == "my-branch")
+    #expect(first.refreshDirectory().resolvingSymlinksInPath() == root.resolvingSymlinksInPath())
+    workspace.focusedPaneID = right.id
+    #expect(workspace.sidebarFolder == root)
+    #expect(workspace.sidebarBranch == nil)
+    workspace.focusedPaneID = left.id
+    workspace.name = "Pinned project"
+    #expect(workspace.title == "Pinned project")
+    #expect(workspace.sidebarFolder == project)
+    first.view.feed(text: "\u{1b}]7501;state=clear\u{7}")
+    #expect(workspace.sidebarFolder == first.directory)
+
+    let sessionID = UUID().uuidString
+    first.reportAgentEvent(.init(provider: .codex, kind: .sessionStart, sessionID: sessionID, directory: project.path),
+                           directory: project)
+    #expect(workspace.sidebarFolder == project)
+    first.reportAgentEvent(.init(provider: .codex, kind: .sessionEnd, sessionID: sessionID, directory: nil))
+    #expect(workspace.sidebarFolder == first.directory)
+}
+
+@MainActor
+@Test func codexFooterRequiresAnUnabridgedDirectoryField() {
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    #expect(TerminalSession.codexFooterPath(["GPT-6.3 Astra high fast · ~/bibek_code/omux · Fix Omux",
+                                           "← for agents · ? for shortcuts     ⚠ 6 warnings · f2 to view", ""])
+            == home.appending(path: "bibek_code/omux").path)
+    #expect(TerminalSession.codexFooterPath(["GPT-6.3 · ~/bib…/omux"]) == nil)
+    #expect(TerminalSession.codexFooterPath(["GPT-6.3 · working · /tmp"]) == nil)
+    #expect(TerminalSession.codexFooterPath(["output · /tmp · log"]) == nil)
+    #expect(TerminalSession.codexFooterPath(["GPT-6.3 · ~/old", "shell prompt"]) == nil)
 }
 
 @MainActor

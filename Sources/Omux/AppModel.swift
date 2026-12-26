@@ -1101,8 +1101,9 @@ final class AppModel {
             let suppliedDirectory = event.directory.flatMap { path in
                 path.hasPrefix("/") && !path.utf8.contains(0) ? URL(fileURLWithPath: path, isDirectory: true) : nil
             }
-            let directory = suppliedDirectory.flatMap { Self.directoryExists($0) ? $0 : nil } ?? terminal.refreshDirectory()
-            terminal.reportAgentEvent(event)
+            let validated = suppliedDirectory.flatMap { Self.directoryExists($0) ? $0 : nil }
+            let directory = validated ?? terminal.refreshDirectory()
+            terminal.reportAgentEvent(event, directory: validated)
             services.updateAgent(AgentRecord(provider: event.provider, sessionID: event.sessionID, directory: directory,
                                              terminalID: terminal.id, activity: event.kind.activity, date: .now))
         case .events:
