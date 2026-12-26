@@ -1,6 +1,6 @@
 # Engineering health
 
-In **Actions**, select a workflow and open the run summary. For a fresh weekly report choose **Engineering health → Run workflow → main**. Download the Markdown files under **Artifacts → engineering-health**. Reports and preview artifacts expire after 14 days.
+In **Actions**, select a workflow and open the run summary. For a fresh weekly report choose **Engineering health → Run workflow → main**. Download CI and contributor reports from **Artifacts → engineering-health**. On pull requests, Monday schedules and manual runs, download `documentation.md` from **Artifacts → documentation-health**. Reports and preview artifacts expire after 14 days.
 
 | Workflow | When | Where to look |
 | --- | --- | --- |
