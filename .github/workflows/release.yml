@@ -31,6 +31,7 @@ jobs:
       pull-requests: read
     outputs:
       version: ${{ steps.plan.outputs.version }}
+      signing: ${{ steps.signing.outputs.mode }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -46,6 +47,17 @@ jobs:
           else
             python3 scripts/release_plan.py
           fi
+
+      - id: signing
+        if: steps.plan.outputs.version != ''
+        env:
+          MODE: ${{ vars.OMUX_WINDOWS_SIGNING }}
+        run: |
+          case "$MODE" in
+            ""|unsigned) echo "mode=unsigned" >> "$GITHUB_OUTPUT" ;;
+            signed) echo "mode=signed" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Expected OMUX_WINDOWS_SIGNING to be signed or unsigned." >&2; exit 1 ;;
+          esac
 
       - name: Require successful main security runs for this exact commit
         if: github.ref == 'refs/heads/main' && steps.plan.outputs.version != ''
@@ -101,10 +113,19 @@ jobs:
           if-no-files-found: error
 
   macos:
-    needs: [plan, windows, linux]
+    needs: [plan, windows-preview, windows, linux]
+    # Only an intentionally skipped signing job may use the tested preview.
+    if: >-
+      !cancelled() && github.repository == 'Omnix-hq/omux' && github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      needs.plan.result == 'success' && needs.linux.result == 'success' &&
+      needs.windows-preview.result == 'success' &&
+      ((needs.plan.outputs.signing == 'unsigned' && needs.windows.result == 'skipped') ||
+       (needs.plan.outputs.signing == 'signed' && needs.windows.result == 'success'))
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     outputs:
+      windows-id: ${{ steps.installer.outputs.id }}
       notarized: ${{ steps.notarize.outcome == 'success' }}
     name: macOS Apple Silicon package
     runs-on: macos-26
@@ -222,9 +243,23 @@ jobs:
         with:
           name: linux-package
           path: desktop-assets
+      - name: Select the tested Windows installer for both feeds and publication
+        id: installer
+        env:
+          SIGNING: ${{ needs.plan.outputs.signing }}
+          SIGNED_ID: ${{ needs.windows.outputs.artifact-id }}
+          PREVIEW_ID: ${{ needs.windows-preview.outputs.artifact-id }}
+        run: |
+          case "$SIGNING" in
+            signed) id="$SIGNED_ID" ;;
+            unsigned) id="$PREVIEW_ID" ;;
+            *) exit 1 ;;
+          esac
+          [[ "$id" =~ ^[1-9][0-9]*$ ]] || exit 1
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: ${{ needs.windows.outputs.artifact-id }}
+          artifact-ids: ${{ steps.installer.outputs.id }}
           merge-multiple: true
           path: desktop-assets
       - name: Generate the signed desktop update feeds
@@ -282,6 +317,7 @@ jobs:
     name: Sign tested Windows installer
     needs: [plan, windows-preview]
     if: >-
+      needs.plan.outputs.signing == 'signed' &&
       github.repository == 'Omnix-hq/omux' && github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: windows-2025
@@ -356,7 +392,10 @@ jobs:
 
   publish:
     name: Publish tested merges or draft manual tags
-    needs: [plan, macos, windows]
+    needs: [plan, macos]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.macos.result == 'success' &&
+      needs.macos.outputs.windows-id != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -368,7 +407,7 @@ jobs:
           path: release-assets
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          artifact-ids: ${{ needs.windows.outputs.artifact-id }}
+          artifact-ids: ${{ needs.macos.outputs.windows-id }}
           merge-multiple: true
           path: release-assets/windows
       - name: Verify Windows package and Android download, then create the release
@@ -377,6 +416,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: v${{ needs.plan.outputs.version }}
+          SIGNING: ${{ needs.plan.outputs.signing }}
           NOTARIZED: ${{ needs.macos.outputs.notarized }}
         run: |
           shopt -s nullglob
@@ -386,13 +426,22 @@ jobs:
             exit 1
           fi
           windows_installer=${installers[0]##*/}
+          case "$SIGNING" in
+            unsigned) windows_note="This preview installer is unsigned. Windows cannot verify its publisher and SmartScreen may block it." ;;
+            signed) windows_note="This installer is signed with Microsoft Artifact Signing. SmartScreen may still warn for new releases." ;;
+            *) exit 1 ;;
+          esac
           (
             cd windows
             sha256sum --check --strict SHA256SUMS.txt
             hash=$(sha256sum "$windows_installer" | cut -d' ' -f1)
-            jq -e --arg hash "$hash" --arg commit "$GITHUB_SHA" --arg installer "$windows_installer" '
+            jq -e --arg mode "$SIGNING" --arg hash "$hash" --arg commit "$GITHUB_SHA" --arg installer "$windows_installer" '
               .commit == $commit and .installer == $installer
-              and .signing == "Valid" and .timestamped == true and (.publisher | length > 0)
+              and (if $mode == "signed" then
+                     .signing == "Valid" and .timestamped == true and (.publisher | length > 0)
+                   else
+                     .signing == "NotSigned" and .publisher == null and .timestamped == null
+                   end)
               and (.sha256 | ascii_downcase) == $hash
               and .architecture == "x64" and .installed and .localWebPreview
               and .restored and .uninstalled and .preservedWorkspace
@@ -439,7 +488,7 @@ jobs:
 
           ## Windows
 
-          Download \`$windows_installer\` for Windows 11 x64 and verify it against \`SHA256SUMS.txt\`. This installer is signed with Microsoft Artifact Signing and installs for the current user. SmartScreen can still warn for new releases.
+          Download \`$windows_installer\` for Windows 11 x64 and verify it against \`SHA256SUMS.txt\`. Setup installs for the current user. $windows_note
 
           If you installed an earlier Windows preview, quit Omux and uninstall it in Windows Settings before installing this build. Uninstall preserves your workspace data.
 

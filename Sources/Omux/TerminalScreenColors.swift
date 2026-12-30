@@ -13,6 +13,17 @@ enum TerminalScreenColors {
         rgb($0.red >> 8, $0.green >> 8, $0.blue >> 8)
     }
 
+    private static func dimmed(_ ink: UInt32, over paper: UInt32) -> UInt32 {
+        var result: UInt32 = 0
+        for shift in [16, 8, 0] {
+            let foreground = (ink >> shift) & 0xff
+            let background = (paper >> shift) & 0xff
+            let average = (foreground + background + 1) / 2
+            result |= average << shift
+        }
+        return result
+    }
+
     static func capture(_ view: ShellView, profile: TerminalProfile) -> TerminalAppearance? {
         let terminal = view.getTerminal()
         guard terminal.cols > 0, terminal.rows > 0, terminal.rows <= 65_536 / terminal.cols else { return nil }
@@ -73,9 +84,7 @@ enum TerminalScreenColors {
                 let paper = resolve(bg, defaultColor: reversed ? foreground : background,
                                     inverted: foreground, bold: false, bright: true, profile: profile)
                 if flags.contains(.dim) {
-                    ink = [16, 8, 0].reduce(0) { result, shift in
-                        result | (((((ink >> shift) & 255) + ((paper >> shift) & 255) + 1) / 2) << shift)
-                    }
+                    ink = dimmed(ink, over: paper)
                 }
                 var style = flags.rawValue & 195  // Bold, underline, italic and strike-through.
                 if !view.useBrightColors, case .ansi256(let index) = fg, index > 7 { style |= 1 }

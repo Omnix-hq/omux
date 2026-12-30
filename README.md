@@ -343,7 +343,7 @@ flowchart LR
 | [Security regressions](.github/workflows/security-regressions.yml) | Pull requests, pushes to `main`, or manual run | Account-isolation SQL tests and offline push delivery tests |
 | [Dependency review](.github/workflows/dependency-review.yml) | Pull requests | Blocks new dependencies with moderate or higher known vulnerabilities |
 | [CodeQL](.github/workflows/codeql.yml) | Pull requests to `main`, pushes to `main`, weekly, or manual run | Swift, Java/Kotlin, and JavaScript/TypeScript code scanning |
-| [Desktop releases](.github/workflows/release.yml) | Eligible PR merged into `main` or manual version tag | Check **Skip release** in the PR to merge without publishing. Automatic releases include an ad hoc Mac ZIP, Authenticode-signed Windows installer, signed Linux installer, signed update feeds and checksums. Manual tags create drafts. See [release labels and signing](docs/app-updates.md#automatic-desktop-releases). |
+| [Desktop releases](.github/workflows/release.yml) | Eligible PR merged into `main` or manual version tag | Check **Skip release** in the PR to merge without publishing. Automatic releases include an ad hoc Mac ZIP, tested Windows installer (unsigned by default), signed Linux installer, signed update feeds and checksums. Manual tags create drafts. See [release labels and signing](docs/app-updates.md#automatic-desktop-releases). |
 
 For a local iPhone build, follow the [manual simulator build instructions](Mobile/README.md#simulator-build).
 

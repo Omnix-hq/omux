@@ -302,6 +302,15 @@ private func drainMainQueue() async {
 }
 
 @MainActor
+@Test func dimTerminalColorsRoundEachChannelIndependently() {
+    let view = ShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 400))
+    view.feed(text: "\u{1b}[2;38;2;255;2;0;48;2;0;4;1mtext\u{1b}[0m")
+    let appearance = TerminalScreenColors.capture(view, profile: TerminalProfile())
+    #expect(appearance?.runs.first?.foreground == 0x800301)
+    #expect(appearance?.runs.first?.background == 0x000401)
+}
+
+@MainActor
 @Test func paneResizeAppliesOnlySettledGridAndKeepsWrappedOutput() async throws {
     let host = NativeSurface.Host(frame: NSRect(x: 0, y: 0, width: 720, height: 432))
     let shell = ShellView(frame: host.bounds)

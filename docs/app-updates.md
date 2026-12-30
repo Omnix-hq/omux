@@ -34,13 +34,13 @@ If a run fails, inspect the failed step and any incomplete draft before retrying
 
 The [build workflow](../.github/workflows/build.yml) checks all platforms and pairing. The [release workflow](../.github/workflows/release.yml) checks that Security regressions and CodeQL passed for the same commit. It requires the existing Sparkle key pair, with `OMUX_UPDATE_PRIVATE_KEY` in Actions secrets and `OMUX_UPDATE_PUBLIC_KEY` in Actions variables. A missing key or an invalid signature stops publication.
 
-On automatic releases the Apple Silicon ZIP uses ad hoc signing and has no Developer ID or notarization. The Windows setup EXE requires a timestamped Authenticode signature. Gatekeeper or SmartScreen may warn or block installation. Sparkle signatures and the signed desktop update manifest remain required. The Linux installer also has a detached Ed25519 signature in the adjacent `.run.sig` file. Use the trusted update public key and verify the base64 signature against the exact downloaded bytes.
+On automatic releases the Apple Silicon ZIP uses ad hoc signing and has no Developer ID or notarization. The Windows setup EXE is unsigned by default. Release notes identify its signing status. Gatekeeper or SmartScreen may warn or block installation. Sparkle signatures and the signed desktop update manifest remain required. The Linux installer also has a detached Ed25519 signature in the adjacent `.run.sig` file. Use the trusted update public key and verify the base64 signature against the exact downloaded bytes.
 
 [Get the Android app on GitHub](https://github.com/bibek200620/Omnix-App/releases/latest). Publication checks that the page opens and its release lists a nonempty production APK. Android packages stay in Omnix-App.
 
 ## Windows release signing
 
-Configure this before merging the workflow. Missing configuration blocks the whole desktop release, including manual tag drafts. Local packages and PR previews stay unsigned. Signing applies to the downloadable NSIS setup EXE only. The existing desktop update signature remains separate.
+Leave the repository Actions variable `OMUX_WINDOWS_SIGNING` unset or set it to `unsigned` to publish the tested preview EXE without Azure. The release checks the installer hash, test report and `NotSigned` status. After completing the setup below, set the repository variable to `signed` to require Authenticode for automatic releases and manual tag drafts. In that mode missing configuration or failed signing stops publication. Other values fail planning. Local packages and PR previews stay unsigned. Signing applies to the downloadable NSIS setup EXE only. The existing desktop update signature remains separate.
 
 1. Complete Microsoft Artifact Signing identity validation and create a **Public Trust** certificate profile. Assign the release identity the [Artifact Signing Certificate Profile Signer role](https://learn.microsoft.com/azure/trusted-signing/tutorial-assign-roles) scoped to that profile.
 2. In GitHub, create the `windows-signing` environment in `Omnix-hq/omux`. Restrict deployments to protected `main` and protected release tags matching `v*.*.*`. Restrict who can create those tags and require a reviewer for signing if appropriate.
@@ -104,7 +104,7 @@ On Linux test the installer as a normal desktop user, including a terminal, keyr
 
 ### Windows preview
 
-Confirm the draft includes the Windows x64 setup executable and that its SHA-256 matches the corresponding line in `SHA256SUMS.txt`. Test install, launch, workspace restore, and uninstall on a clean Windows 11 x64 machine using the [Windows verification guide](../Windows/README.md#verify-the-preview). Verify the Authenticode publisher and timestamp before running the signed installer. The signed update manifest authenticates in-app downloads separately from Windows publisher signing.
+Confirm the draft includes the Windows x64 setup executable and that its SHA-256 matches the corresponding line in `SHA256SUMS.txt`. Test install, launch, workspace restore, and uninstall on a clean Windows 11 x64 machine using the [Windows verification guide](../Windows/README.md#verify-the-preview). For signed installers, verify the Authenticode publisher and timestamp. For unsigned previews, confirm the release notes disclose this and the report shows `NotSigned`. The signed update manifest authenticates in-app downloads separately from Windows publisher signing.
 
 ## Mobile downloads
 

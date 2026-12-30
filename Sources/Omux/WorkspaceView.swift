@@ -140,8 +140,7 @@ struct WorkspaceView: View {
     @AppStorage("WorkspaceSidebarCompactRows") private var compactSidebar = false
     @AppStorage(WorkspaceShortcuts.defaultsKey) private var storedShortcuts = ""
 
-    var body: some View {
-        let workspace = model.active
+    private func workspaceLayout(_ workspace: Workspace) -> some View {
         VStack(spacing: 0) {
             HSplitView {
                 if model.windowsVisible {
@@ -194,6 +193,10 @@ struct WorkspaceView: View {
         .preferredColorScheme(.dark)
         .navigationTitle(workspace.title == "omux" ? "omux" : "\(workspace.title) — omux")
         .navigationDocument(workspace.folder)
+    }
+
+    private func workspaceToolbar(_ workspace: Workspace) -> some View {
+        workspaceLayout(workspace)
         .alert("Rename Workspace", isPresented: Binding(
             get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }
         ), presenting: renameTarget) { target in
@@ -225,6 +228,10 @@ struct WorkspaceView: View {
                 }
             }
         }
+    }
+
+    private func workspaceSheets(_ workspace: Workspace) -> some View {
+        workspaceToolbar(workspace)
         .onChange(of: model.account.phase) { previous, current in
             if current == .signedIn, previous == .waitingForBrowser || previous == .confirming {
                 windows.raiseActiveWindow()
@@ -276,6 +283,10 @@ struct WorkspaceView: View {
                 SSHPortForwardView(endpoint: endpoint, workspace: workspace, model: model)
             }
         }
+    }
+
+    private func utilitySheets(_ workspace: Workspace) -> some View {
+        workspaceSheets(workspace)
         .sheet(isPresented: $model.showsKeyboardShortcuts) {
             KeyboardShortcutsView()
         }
@@ -321,6 +332,11 @@ struct WorkspaceView: View {
         } message: {
             Text(model.error ?? "")
         }
+    }
+
+    var body: some View {
+        let workspace = model.active
+        utilitySheets(workspace)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.active.refresh()
         }

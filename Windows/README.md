@@ -17,7 +17,7 @@ older preview, uninstall the current app first and then run the older setup.
 3. For signed releases, run `Get-AuthenticodeSignature .\omux-windows-x64-*-setup.exe | Format-List Status,SignerCertificate,TimeStamperCertificate`. Check that the status is `Valid`, the publisher matches the expected Omux publisher, and a timestamp certificate is present. The release's `windows-verification.json` records the signer subject. Stop if any check fails.
 4. Run the verified setup executable and open **Omux** from the Start menu.
 
-Development artifacts and older previews may be unsigned. New signed builds can still trigger SmartScreen while reputation develops. The installer runs for the current user and includes
+Windows release installers are unsigned by default. Check the release notes and verification report for the signing status. Windows cannot verify the publisher of an unsigned installer. New signed builds can still trigger SmartScreen while reputation develops. The installer runs for the current user and includes
 Electron and the Windows terminal runtime. Node.js and administrator access are
 only relevant to development tooling and are unnecessary for the installed app.
 Use **Settings → Apps → Installed apps → Omux Windows Preview → Uninstall** to
