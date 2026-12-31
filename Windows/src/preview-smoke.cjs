@@ -2,7 +2,7 @@ const { writeFile } = require('node:fs/promises');
 const path = require('node:path');
 
 // These functions run in the same sandboxed renderer a user interacts with.
-async function exerciseLayout(restoring, recovering) {
+async function exerciseLayout(restoring, recovering, escapeSignal) {
   const find = selector => document.querySelector(selector);
   const panes = () => [...document.querySelectorAll('.terminal-pane')];
   const tabs = () => [...document.querySelectorAll('#tabs .tab')];
@@ -198,14 +198,26 @@ async function exerciseLayout(restoring, recovering) {
   shortcut(windowsPowerShell.querySelector('textarea'), 'W');
   await waitForPaneFocus(first, 'Return to the original PowerShell terminal');
 
-  input(first, "Write-Output ('OMUX-'+'WAITING'); Start-Sleep -Seconds 60");
-  await waitFor('Start a long-running command', () => output(first).includes('OMUX-WAITING'));
+  input(first, "Write-Output ('OMUX-'+'WAITING'); Start-Sleep -Seconds 90");
+  const commandRunning = () => output(first).includes('OMUX-WAITING') &&
+    !output(first).trimEnd().endsWith('omux-check>');
+  await waitFor('Start a long-running command', commandRunning);
 
   find('#profile').value = 'cmd';
   shortcut(first.querySelector('textarea'), 'D');
   await waitFor('Start Command Prompt beside the running PowerShell command', () =>
     panes().length === 2 && active()?.dataset.profile === 'cmd' && active().dataset.state === 'running');
   const second = active();
+  const closePrompt = find('#protect');
+  first.querySelector('[aria-keyshortcuts="Control+Shift+W"]').click();
+  await waitFor('Warn before closing the pane running a command', () => closePrompt.open);
+  closePrompt.querySelector('button[value="cancel"]').click();
+  await waitFor('Dismiss the pane button warning with Keep open', () => !closePrompt.open);
+  if (panes().length !== 2 || panes()[0] !== first || active() !== second ||
+      first.dataset.state !== 'running' || !commandRunning()) {
+    throw new Error('Keep open changed the split or stopped the foreground command.');
+  }
+
   shortcut(second.querySelector('textarea'), 'PageUp');
   await waitForPaneFocus(first, 'The previous-pane shortcut focuses and selects PowerShell');
   shortcut(first.querySelector('textarea'), 'PageDown');
@@ -223,12 +235,21 @@ async function exerciseLayout(restoring, recovering) {
   await waitFor('Receive output from the nested shell before closing its pane', () =>
     nested.dataset.state === 'running' && output(nested).includes('OMUX-NESTED-CMD'));
   shortcut(nested.querySelector('textarea'), 'W');
-  await waitFor('Show the close confirmation', () => find('#protect').open);
-  find('#protect button[value="cancel"]').click();
-  await waitForPaneFocus(nested, 'Cancelling keeps the current nested pane focused');
-  if (panes().length !== 3 || nested.dataset.state !== 'running') {
-    throw new Error('Cancelling close removed a running pane.');
+  await waitFor('Show the keyboard close confirmation', () => closePrompt.open);
+  if (document.activeElement !== closePrompt.querySelector('button[value="cancel"]')) {
+    throw new Error('The terminal close warning did not focus Keep open.');
   }
+  let cancelled = false;
+  closePrompt.addEventListener('cancel', () => { cancelled = true; }, { once: true });
+  console.info(escapeSignal);
+  await waitFor('Dismiss the keyboard close confirmation with Escape', () => cancelled && !closePrompt.open);
+  await waitForPaneFocus(nested, 'Escape keeps the current nested pane focused');
+  if (panes().length !== 3 || active() !== nested || nested.dataset.state !== 'running') {
+    throw new Error('Escape changed the split or removed the running pane.');
+  }
+  input(nested, 'echo OMUX-AFTER-^ESCAPE');
+  await waitFor('Keep the nested shell responsive after Escape', () => output(nested).includes('OMUX-AFTER-ESCAPE'));
+
   shortcut(nested.querySelector('textarea'), 'W');
   await waitFor('Show the close confirmation again', () => find('#protect').open);
   find('#protect button[value="end"]').click();
@@ -277,12 +298,19 @@ async function exerciseLayout(restoring, recovering) {
   await waitFor('Start the second tab', () =>
     tabs().length === 2 && panes().length === 1 && active()?.dataset.state === 'running');
   const middle = active();
+  shortcut(middle.querySelector('textarea'), 'E');
+  await waitFor('Start both shells in the second tab', () =>
+    panes().length === 2 && panes().every(pane => pane.dataset.state === 'running'));
   const pidPattern = /OMUX-MIDDLE-PID:(\d+)/;
-  input(middle, "Write-Output ('OMUX-MIDDLE-'+'PID:' + $PID)");
-  await waitFor('Read the second tab’s shell PID', () => pidPattern.test(output(middle)));
-  const middlePID = Number(output(middle).match(pidPattern)[1]);
+  const middlePIDs = [];
+  for (const pane of panes()) {
+    input(pane, "Write-Output ('OMUX-MIDDLE-'+'PID:' + $PID)");
+    await waitFor('Read a shell PID from the second tab', () => pidPattern.test(output(pane)));
+    middlePIDs.push(Number(output(pane).match(pidPattern)[1]));
+  }
+  if (middlePIDs[0] === middlePIDs[1]) throw new Error('The split tab did not have two independent shells.');
 
-  shortcut(middle.querySelector('textarea'), 'T');
+  shortcut(active().querySelector('textarea'), 'T');
   await waitFor('Start the third tab', () =>
     tabs().length === 3 && panes().length === 1 && active()?.dataset.state === 'running');
   const third = active();
@@ -306,19 +334,22 @@ async function exerciseLayout(restoring, recovering) {
   await waitForPaneFocus(second, 'Restore the first tab’s active pane');
   await waitFor('Display output produced while the original tab was hidden', () => output(first).includes('OMUX-TAB-BACKGROUND'));
   tabs()[1].querySelector('[aria-label="Close terminal tab 2"]').click();
-  await waitFor('Show the close confirmation', () => find('#protect').open);
-  find('#protect button[value="end"]').click();
-  await waitFor('Close the background tab', () => !find('#protect').open && tabs().length === 2);
+  await waitFor('Show one close confirmation for the background split tab', () => closePrompt.open);
+  if (closePrompt.querySelector('h2').textContent !== 'End 2 terminal sessions?') {
+    throw new Error('The background tab warning did not include both live shells.');
+  }
+  closePrompt.querySelector('button[value="end"]').click();
+  await waitFor('Close the background tab with a single confirmation', () => !closePrompt.open && tabs().length === 2);
   await waitForPaneFocus(second, 'Closing the background tab leaves the current pane focused');
 
   shortcut(find('#new-tab'), 'PageUp', false);
   await waitForPaneFocus(third, 'Select the surviving third tab');
   input(third, [
-    `while (Get-Process -Id ${middlePID} -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 50 }`,
+    `while (Get-Process -Id ${middlePIDs.join(',')} -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 50 }`,
     `Remove-Item -LiteralPath '${release}', '${done}'`,
     "Write-Output ('OMUX-TAB-'+'CLOSED')"
   ].join('; '));
-  await waitFor('Stop only the closed tab’s process and keep the third tab responsive', () =>
+  await waitFor('Stop both shells in the closed tab and keep the third tab responsive', () =>
     output(third).includes('OMUX-TAB-CLOSED'));
   shortcut(third.querySelector('textarea'), 'W');
   await waitFor('Show the close confirmation', () => find('#protect').open);
@@ -336,7 +367,20 @@ async function verifyPreview(window, localPreview) {
   const restoring = process.env.OMUX_VERIFY_RESTORE === '1';
   const recovering = process.env.OMUX_VERIFY_RECOVERY === '1';
   const contents = window.webContents;
-  const result = await contents.executeJavaScript(`(${exerciseLayout.toString()})(${restoring}, ${recovering})`, true);
+  const escapeSignal = '[Omux preview test] Ready for Escape';
+  const pressEscape = ({ frame, message }) => {
+    if (frame !== contents.mainFrame || message !== escapeSignal) return;
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  };
+  contents.on('console-message', pressEscape);
+  let result;
+  try {
+    result = await contents.executeJavaScript(
+      `(${exerciseLayout.toString()})(${restoring}, ${recovering}, ${JSON.stringify(escapeSignal)})`, true);
+  } finally {
+    contents.off('console-message', pressEscape);
+  }
   const record = recovering ? 'recover-check.json' : restoring ? 'restore-check.json' : 'preview-check.json';
   const file = path.join(process.env.OMUX_USER_DATA_DIR, record);
   await writeFile(file, JSON.stringify({ ...result, localPreview, electron: process.versions.electron, arch: process.arch }));
