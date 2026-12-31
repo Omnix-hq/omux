@@ -5,8 +5,14 @@ const {account} = require('../src/account.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { EventEmitter } = require('node:events');
+const tls = require('node:tls');
+const { generateKeyPairSync, sign } = require('node:crypto');
+const { fork } = require('node:child_process');
+const { EventEmitter, once } = require('node:events');
+const { createInterface } = require('node:readline');
+const { setTimeout: delay } = require('node:timers/promises');
 const { phoneHost } = require('../src/phone-host.cjs');
+const { cipher, identity, exporter } = require('../src/phone-transport.cjs');
 
 test('mobile review rejects ambiguous bytes, hidden directives and overwrite requests',()=>{
   const input = s => reviewText({operation:'input',bytes:Buffer.from(s).toString('base64')},{id:'abc'});
@@ -63,6 +69,109 @@ test('trusted input expires on either clock and never implicitly approves a sens
     trust.end();
     assert.equal(trust.active(),null);
   }
+});
+
+test('phone sharing stays off after a declined invitation and a desktop restart', {timeout:20_000}, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omux-pairing-'));
+  const address = '127.0.0.1';
+  const desktops = [], sockets = [], workerExits = [];
+  let decision = 0;
+  t.mock.method(os, 'networkInterfaces', () => ({}));
+  t.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    for (const desktop of desktops) desktop.stop();
+    await Promise.all(workerExits);
+    fs.rmSync(dir, {recursive:true, force:true});
+  });
+
+  function openDesktop() {
+    const desktop = phoneHost({userData:dir, window:{}, dialog:{async showMessageBox(_window, options) {
+      assert.deepEqual(options.buttons, ['Decline', 'Approve']);
+      assert.equal(options.defaultId, 0);
+      return {response:decision};
+    }}}, {app:{}, powerMonitor:new EventEmitter()}, {
+      auth:{authorized:() => true, state:() => ({}), stop() {}}, node:process.execPath, loopback:true,
+      fork(...args) {
+        const child = fork(...args);
+        workerExits.push(new Promise(resolve => child.once('close', resolve)));
+        return child;
+      }
+    });
+    desktops.push(desktop);
+    return desktop;
+  }
+
+  async function invitation(desktop) {
+    await desktop.action('start', {address, mode:'view'});
+    for (let i = 0; i < 200; i++) {
+      const state = await desktop.action('state');
+      if (state.link) return new URL(state.link);
+      await delay(25);
+    }
+    assert.fail('The desktop did not create an invitation.');
+  }
+
+  async function connect(port, key) {
+    const socket = tls.connect({host:address, port, ciphers:cipher, maxVersion:'TLSv1.2', minVersion:'TLSv1.2',
+      pskCallback:() => ({identity, psk:key}), checkServerIdentity:() => undefined});
+    sockets.push(socket);
+    socket.on('error', () => {});
+    await once(socket, 'secureConnect', {signal:AbortSignal.timeout(5_000)});
+    return socket;
+  }
+
+  async function exchange(socket, request) {
+    const lines = createInterface({input:socket, crlfDelay:Infinity});
+    try {
+      const reply = once(lines, 'line', {signal:AbortSignal.timeout(5_000)});
+      socket.write(JSON.stringify({id:'fixture', ...request}) + '\n');
+      return JSON.parse((await reply)[0]);
+    } finally { lines.close(); }
+  }
+
+  async function assertDisabled(desktop) {
+    const state = await desktop.action('state');
+    assert.equal(state.active, false);
+    assert.ok(!state.paired, 'The desktop should have no paired phone.');
+    assert.ok(!state.link, 'The desktop should have no invitation.');
+  }
+
+  const {publicKey, privateKey} = generateKeyPairSync('ec', {namedCurve:'prime256v1'});
+  const redeem = {operation:'redeem', bytes:publicKey.export({type:'spki', format:'der'}).subarray(-65).toString('base64')};
+  const connectInvite = link => connect(Number(link.searchParams.get('port')), Buffer.from(link.hash.slice(1), 'base64url'));
+
+  const first = openDesktop();
+  await assertDisabled(first);
+  const declined = await invitation(first);
+  const rejected = await connectInvite(declined);
+  const rejectedClosed = new Promise(resolve => rejected.once('close', resolve));
+  rejected.write(JSON.stringify({id:'fixture', ...redeem}) + '\n');
+  await rejectedClosed;
+  await workerExits.at(-1);
+  await assertDisabled(first);
+  assert.equal((await first.action('state')).status, 'Pairing expired or declined.');
+
+  decision = 1;
+  const approved = await invitation(first);
+  assert.ok(approved.hash !== declined.hash, 'Starting again should create a fresh invitation.');
+  const result = await exchange(await connectInvite(approved), redeem);
+  const key = Buffer.from(result.pairingKey, 'base64');
+  const device = await connect(result.pairingPort, key);
+  const proof = sign('sha256', exporter(device, 'device-proof', 32), privateKey);
+  assert.equal((await exchange(device, {operation:'authenticate', bytes:proof.toString('base64')})).accepted, true);
+  assert.deepEqual((await exchange(device, {operation:'list'})).sessions, []);
+  assert.equal((await first.action('state')).paired, true);
+
+  const deviceClosed = new Promise(resolve => device.once('close', resolve));
+  first.stop();
+  await deviceClosed;
+  await workerExits.at(-1);
+  const reopened = openDesktop();
+  await assertDisabled(reopened);
+  await assert.rejects(connect(result.pairingPort, key), {code:'ECONNREFUSED'});
+  const fresh = await invitation(reopened);
+  assert.ok(fresh.hash !== approved.hash, 'Reopening should require a fresh invitation.');
+  assert.ok(!(await reopened.action('state')).paired, 'A new invitation should still require approval.');
 });
 
 test('Received preserves both files and their history when a rename collides', async t => {
@@ -151,6 +260,7 @@ test('Codex queued and explicit questions share a prompt until it changes', asyn
 });
 
 test('an open approval cannot authorize a replacement terminal', {timeout:5000}, async t => {
+  t.mock.method(os, 'networkInterfaces', () => ({}));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omux-approval-'));
   const worker = new EventEmitter();
   const opened = Promise.withResolvers(), choice = Promise.withResolvers(), result = Promise.withResolvers();
