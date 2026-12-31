@@ -28,6 +28,30 @@ import Testing
     #expect(TerminalProfile.stored(#"{"4":255}"#).colors == [4: 255])
 }
 
+@MainActor
+@Test func terminalProfilesDecodeITermColors() throws {
+    func swatch(_ red: Double, _ green: Double, _ blue: Double) -> [String: Any] {
+        ["Color Space": "sRGB", "Red Component": red, "Green Component": green, "Blue Component": blue]
+    }
+    let settings: [String: Any] = [
+        "Foreground Color": swatch(1, 0, 0),
+        "Background Color": swatch(0, 1, 0),
+        "Cursor Color": swatch(0, 0, 1),
+        "Selection Color": swatch(1, 1, 0),
+        "Ansi 0 Color": swatch(0, 1, 1),
+        "Ansi 1 Color": ["Red Component": 1.0, "Green Component": 0.0],
+        "Ansi 2 Color": swatch(0, 1.1, 0),
+        "Ansi 15 Color": swatch(1, 0, 1),
+    ]
+    let data = try PropertyListSerialization.data(fromPropertyList: settings, format: .xml, options: 0)
+    let profile = try TerminalProfile.load(name: "iTerm", extension: "itermcolors", data: data)
+    #expect(profile.foreground == 0xff_00_00)
+    #expect(profile.background == 0x00_ff_00)
+    #expect(profile.cursor == 0x00_00_ff)
+    #expect(profile.selection == 0xff_ff_00)
+    #expect(profile.colors == [0: 0x00_ff_ff, 15: 0xff_00_ff])
+}
+
 @Test func sidebarHooksUpdateKeysIndependentlyAndKeepABoundedLog() throws {
     var state = LocalSidebarState()
     #expect(state.apply(LocalSidebarCommand(.status, key: "build", text: "Building")) == nil)
