@@ -56,7 +56,7 @@ import Testing
 
     #expect(guide.matches(search: "  Guide  "))
     #expect(guide.matches(search: "  docs.example.invalid/guide  "))
-    #expect(guide.matches(search: " \n\t"))
+    #expect([guide, gettingStarted].filter { $0.matches(search: " \n\t") }.map(\.url) == [guide.url, gettingStarted.url])
     #expect(gettingStarted.matches(search: "  Getting Started  "))
     #expect(!gettingStarted.matches(search: "Getting  Started"))
     #expect(!guide.matches(search: "Missing"))
