@@ -51,6 +51,15 @@ private func runControl(_ arguments: [String]) throws -> (status: Int32, stdout:
         #expect(sidebar.stdout.contains("omuxctl sidebar status build"))
         #expect(!sidebar.stdout.contains("omuxctl browser"))
 
+        let split = try runControl(["split", flag])
+        #expect(split.status == 0)
+        #expect(split.stderr.isEmpty)
+        #expect(split.stdout.hasPrefix("Usage: omuxctl split <left|right|up|down> [workspace-id]"))
+        #expect(split.stdout.contains("Examples:"))
+        #expect(split.stdout.contains("omuxctl split right\n"))
+        #expect(split.stdout.contains("omuxctl split down 123E4567-E89B-12D3-A456-426614174000"))
+        #expect(!split.stdout.contains("omuxctl browser"))
+
         let topLevel = try runControl([flag])
         #expect(topLevel.status == 0)
         #expect(topLevel.stderr.isEmpty)
@@ -68,6 +77,8 @@ private func runControl(_ arguments: [String]) throws -> (status: Int32, stdout:
         ["sidebar"], ["sidebar", "unknown"], ["sidebar", "progress", "1.5"],
         ["sidebar", "state", "--workspace", "not-a-uuid"],
         ["sidebar", "--help", "extra"], ["sidebar", "-h", "extra"],
+        ["split"], ["split", "sideways"], ["split", "right", "not-a-uuid"],
+        ["split", "--help", "extra"], ["split", "-h", "extra"],
         ["--help", "extra"],
     ]
     for arguments in invalidArguments {

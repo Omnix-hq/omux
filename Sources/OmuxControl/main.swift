@@ -46,6 +46,14 @@ Examples:
        omuxctl sidebar progress 0.5 "Running tests"
 """
 
+let splitUsage = """
+Usage: omuxctl split <left|right|up|down> [workspace-id]
+
+Examples:
+       omuxctl split right
+       omuxctl split down 123E4567-E89B-12D3-A456-426614174000
+"""
+
 func parse(_ arguments: [String]) -> LocalCommand? {
     guard let first = arguments.first, let operation = LocalCommand.Operation(rawValue: first) else { return nil }
     switch operation {
@@ -141,6 +149,9 @@ case ["browser", "--help"], ["browser", "-h"]:
     exit(0)
 case ["sidebar", "--help"], ["sidebar", "-h"]:
     print(sidebarUsage)
+    exit(0)
+case ["split", "--help"], ["split", "-h"]:
+    print(splitUsage)
     exit(0)
 default:
     break
